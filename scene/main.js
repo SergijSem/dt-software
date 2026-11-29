@@ -1,5 +1,5 @@
-
 import * as THREE from 'three';
+import Chart from 'chart.js/auto';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadStation } from './station.js';
 import './styles.css';
@@ -541,6 +541,255 @@ const signalInfo = {
 const telemetryGrid = document.getElementById('telemetry-grid');
 const logicalGrid = document.getElementById('logical-grid');
 
+// Історичні графіки телеметрії з InfluxDB.
+
+const historySignal = document.getElementById('history-signal');
+const historyRange = document.getElementById('history-range');
+const historyInfo = document.getElementById('history-info');
+const historyCanvas = document.getElementById('history-chart');
+
+const historySignals = {
+    SIG_VEL_01: { name: 'Швидкість', unit: 'км/год' },
+    SIG_RPM_02: { name: 'Оберти двигуна', unit: 'об/хв' },
+    SIG_CUR_03: { name: 'Струм батареї', unit: 'А' },
+    SIG_VOL_04: { name: 'Напруга батареї', unit: 'В' },
+    SIG_TMP_05: { name: 'Температура двигуна', unit: '°C' },
+    SIG_SOC_06: { name: 'Заряд батареї', unit: '%' }
+};
+
+let historyChart = null;
+// Кольорові зони нормального, попереджувального
+// та критичного значень телеметрії.
+
+function getHistoryBands(signal, min, max) {
+    const green = 'rgba(38, 155, 88, 0.09)';
+    const yellow = 'rgba(217, 154, 24, 0.13)';
+    const red = 'rgba(220, 53, 69, 0.12)';
+
+    const bands = {
+        SIG_VEL_01: [
+            { from: min, to: 45, color: green },
+            { from: 45, to: 50, color: yellow },
+            { from: 50, to: max, color: red }
+        ],
+
+        SIG_TMP_05: [
+            { from: min, to: 70, color: green },
+            { from: 70, to: 90, color: yellow },
+            { from: 90, to: max, color: red }
+        ],
+
+        SIG_SOC_06: [
+            { from: min, to: 20, color: red },
+            { from: 20, to: 60, color: yellow },
+            { from: 60, to: max, color: green }
+        ],
+
+        SIG_CUR_03: [
+            { from: min, to: 30, color: green },
+            { from: 30, to: 40, color: yellow },
+            { from: 40, to: max, color: red }
+        ]
+    };
+
+    return bands[signal] ?? [];
+}
+
+// Плагін малювання кольорових зон на графіку.
+const thresholdBandsPlugin = {
+    id: 'thresholdBands',
+
+    beforeDraw(chart, args, options) {
+        const { ctx, chartArea, scales } = chart;
+
+        if (!chartArea || !scales.y) return;
+
+        ctx.save();
+
+        // Обмежуємо малювання областю графіка.
+        ctx.beginPath();
+        ctx.rect(
+            chartArea.left,
+            chartArea.top,
+            chartArea.right - chartArea.left,
+            chartArea.bottom - chartArea.top
+        );
+        ctx.clip();
+
+        for (const band of options.bands ?? []) {
+            const first = scales.y.getPixelForValue(band.from);
+            const second = scales.y.getPixelForValue(band.to);
+
+            const top = Math.min(first, second);
+            const bottom = Math.max(first, second);
+
+            ctx.fillStyle = band.color;
+
+            ctx.fillRect(
+                chartArea.left,
+                top,
+                chartArea.right - chartArea.left,
+                bottom - top
+            );
+        }
+
+        ctx.restore();
+    }
+};
+
+// Завантаження історичних даних із History API.
+async function loadHistoryChart() {
+    const signal = historySignal.value;
+    const period = historyRange.value;
+    const info = historySignals[signal];
+
+    historyInfo.textContent = 'Завантаження історичних даних...';
+
+    try {
+        const response = await fetch(
+            `http://localhost:8766/api/history?signal=${signal}&range=${period}`
+        );
+
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+
+        const result = await response.json();
+
+        const labels = [];
+        const values = [];
+        const points = result.points;
+
+        // Формування графіка з урахуванням пропусків телеметрії.
+        for (let i = 0; i < points.length; i++) {
+            const currentTime = new Date(points[i].time);
+            const currentValue = Number(points[i].value);
+
+            if (i > 0) {
+                const previousTime = new Date(points[i - 1].time);
+                const previousValue = Number(points[i - 1].value);
+
+                const difference =
+                    currentTime.getTime() - previousTime.getTime();
+
+                // Пропуски до 20 секунд заповнюємо інтерполяцією.
+                if (difference > 2000 && difference <= 20000) {
+                    const steps = Math.floor(difference / 1000);
+
+                    for (let j = 1; j < steps; j++) {
+                        const ratio = j / steps;
+
+                        const interpolatedValue =
+                            previousValue +
+                            (currentValue - previousValue) * ratio;
+
+                        const interpolatedTime = new Date(
+                            previousTime.getTime() + difference * ratio
+                        );
+
+                        labels.push(
+                            interpolatedTime.toLocaleTimeString('uk-UA')
+                        );
+
+                        values.push(interpolatedValue);
+                    }
+                }
+
+                // Пропуски понад 20 секунд залишаємо розривами.
+                if (difference > 20000) {
+                    labels.push('');
+                    values.push(null);
+                }
+            }
+
+            labels.push(currentTime.toLocaleTimeString('uk-UA'));
+            values.push(currentValue);
+        }
+        if (historyChart) {
+            historyChart.destroy();
+        }
+
+        historyChart = new Chart(historyCanvas, {
+            plugins: [thresholdBandsPlugin],
+            type: 'line',
+
+            data: {
+                labels: labels,
+
+                datasets: [{
+                    label: `${info.name} (${info.unit})`,
+                    data: values,
+                    borderColor: '#2867a5',
+                    backgroundColor: 'rgba(40, 103, 165, 0.12)',
+                    borderWidth: 2,
+                    fill: false,
+                    tension: 0.25,
+                    spanGaps: false,
+                    pointRadius: 0,
+                    pointHitRadius: 8
+                }]
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+
+                interaction: {
+                    intersect: false,
+                    mode: 'index'
+                },
+
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top'
+                    },
+
+                    thresholdBands: {
+                        bands: getHistoryBands(
+                            signal,
+                            Math.min(...values.filter(v => v !== null)),
+                            Math.max(...values.filter(v => v !== null))
+                        )
+                    }
+                },
+
+                scales: {
+                    x: {
+                        ticks: {
+                            maxTicksLimit: 6,
+                            maxRotation: 0
+                        }
+                    },
+
+                    y: {
+                        title: {
+                            display: true,
+                            text: info.unit
+                        }
+                    }
+                }
+            }
+        });
+
+        historyInfo.textContent =
+            `Сигнал: ${info.name}. Отримано точок: ${result.count}. Період: ${period}.`;
+
+    } catch (error) {
+        console.error('[HISTORY] Помилка завантаження:', error);
+
+        historyInfo.textContent =
+            'Не вдалося завантажити історичні дані. Перевірте роботу History API.';
+    }
+}
+
+// Зміна сигналу або часового періоду.
+historySignal.addEventListener('change', loadHistoryChart);
+historyRange.addEventListener('change', loadHistoryChart);
+
+// Початкове завантаження графіка.
+loadHistoryChart();
+
 const signalCards = {};
 
 // Створення карток сигналів.
@@ -617,8 +866,30 @@ function updateSignalCard(id, sample) {
         return;
     }
 
-    card.classList.add('state-normal');
-    label.textContent = 'Дані отримано';
+    const componentState = {
+        SIG_VEL_01: elementStates.runningGear,
+        SIG_RPM_02: elementStates.motor,
+        SIG_TMP_05: elementStates.motor,
+        SIG_CUR_03: elementStates.battery,
+        SIG_VOL_04: elementStates.battery,
+        SIG_SOC_06: elementStates.battery
+    }[id];
+
+    if (componentState) {
+        card.classList.add(`state-${componentState}`);
+
+        const stateNames = {
+            normal: 'Норма',
+            warning: 'Попередження',
+            critical: 'Аварія',
+            unknown: 'Невідомо'
+        };
+
+        label.textContent = stateNames[componentState];
+    } else {
+        card.classList.add('state-unknown');
+        label.textContent = 'Дані отримано';
+    }
 
     // Часова позначка доступна при наведенні на картку.
     if (sample.timestamp) {
@@ -979,9 +1250,6 @@ telemetrySocket.addEventListener('message', (event) => {
             }
         }
 
-        // Оновлення інформаційної панелі.
-        updateDashboard(state);
-
         let updatedNodes = 0;
 
         for (const [signalId, binding] of Object.entries(telemetryBindings)) {
@@ -1010,7 +1278,7 @@ telemetrySocket.addEventListener('message', (event) => {
 
         // Оновлення кольорів за останніми отриманими значеннями.
         updateVisualStates(telemetry);
-
+        updateDashboard(state);
         updateComponentPanel();
 
         console.log('[VISUAL] Стани компонентів:', elementStates);

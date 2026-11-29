@@ -467,8 +467,11 @@ def main():
         # Відлік часу починається після підключення до брокера.
         end_time = time.monotonic() + args.duration
 
-        while time.monotonic() < end_time:
-            time.sleep(min(0.1, max(0, end_time - time.monotonic())))
+        # while time.monotonic() < end_time:
+        #     time.sleep(min(0.1, max(0, end_time - time.monotonic())))
+
+        while True:
+            time.sleep(0.1)
 
     except KeyboardInterrupt:
         print("\nПриймання телеметрії достроково зупинено.")

@@ -24,6 +24,36 @@
     <main id="workspace">
         <section id="scene-container">
             <div id="status">Завантаження 3D-моделі...</div>
+
+            <section id="history-panel">
+                <h2>Історія телеметрії</h2>
+
+                <div id="history-controls">
+                    <select id="history-signal">
+                        <option value="SIG_VEL_01">Швидкість</option>
+                        <option value="SIG_RPM_02">Оберти двигуна</option>
+                        <option value="SIG_CUR_03">Струм батареї</option>
+                        <option value="SIG_VOL_04">Напруга батареї</option>
+                        <option value="SIG_TMP_05">Температура двигуна</option>
+                        <option value="SIG_SOC_06">Заряд батареї</option>
+                    </select>
+
+                    <select id="history-range">
+                        <option value="5m">5 хв</option>
+                        <option value="15m" selected>15 хв</option>
+                        <option value="1h">1 година</option>
+                        <option value="6h">6 годин</option>
+                        <option value="24h">24 години</option>
+                        <option value="7d">7 днів</option>
+                    </select>
+                </div>
+
+                <div id="history-chart-container">
+                    <canvas id="history-chart"></canvas>
+                </div>
+
+                <div id="history-info">Завантаження історичних даних...</div>
+            </section>
         </section>
 
         <aside id="dashboard">
@@ -46,10 +76,7 @@
 
             <h3>Логічні компоненти</h3>
             <div id="logical-grid"></div>
-
-            <div class="dashboard-footer">
-                <span>Актуальність даних визначається сервером</span>
-            </div>
+               
         </aside>
     </main>
 
