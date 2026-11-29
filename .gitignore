@@ -8,5 +8,12 @@ stream_receiver.log
 
 # Environment variables
 .env
+
 # Eclipse Ditto source code
 platform/ditto/
+
+# Node.js dependencies
+scene/node_modules/
+
+# Vite build output
+scene/dist/

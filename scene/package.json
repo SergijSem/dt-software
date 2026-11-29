@@ -1,0 +1,20 @@
+{
+  "name": "scene",
+  "version": "1.0.0",
+  "description": "",
+  "main": "loadModel.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "vite --host 0.0.0.0"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  },
+  "type": "module"
+}
