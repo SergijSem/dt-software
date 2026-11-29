@@ -401,3 +401,74 @@ body {
     font-size: 11px;
     line-height: 1.4;
 }
+
+/* Кнопки керування звуком і тестуванням */
+
+#toggle-sound,
+#test-states {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
+    min-height: 38px;
+    padding: 9px 15px;
+
+    border: 1px solid #245b91;
+    border-radius: 7px;
+
+    background: linear-gradient(135deg, #347fbd, #245b91);
+    color: #ffffff;
+
+    font-family: Arial, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+
+    cursor: pointer;
+
+    box-shadow: 0 2px 5px rgba(30, 75, 115, 0.18);
+
+    transition:
+        background 0.2s ease,
+        box-shadow 0.2s ease,
+        transform 0.2s ease;
+}
+
+#toggle-sound:hover,
+#test-states:hover {
+    background: linear-gradient(135deg, #286ba8, #194d80);
+    box-shadow: 0 4px 9px rgba(30, 75, 115, 0.25);
+    transform: translateY(-1px);
+}
+
+#toggle-sound:active,
+#test-states:active {
+    transform: translateY(0);
+    box-shadow: 0 1px 3px rgba(30, 75, 115, 0.2);
+}
+
+/* Стан вимкненого звуку */
+#toggle-sound {
+    background: linear-gradient(135deg, #64748b, #475569);
+    border-color: #475569;
+}
+
+/* Стан увімкненого звуку */
+#toggle-sound.sound-enabled {
+    background: linear-gradient(135deg, #e05252, #bd3030);
+    border-color: #bd3030;
+}
+
+/* Кнопка тестування */
+#test-states {
+    background: linear-gradient(135deg, #647f9e, #475f7b);
+    border-color: #475f7b;
+}
+
+/* Недоступна під час тестування */
+#test-states:disabled {
+    opacity: 0.6;
+    cursor: wait;
+    transform: none;
+    box-shadow: none;
+}

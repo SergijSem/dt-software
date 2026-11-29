@@ -124,6 +124,117 @@ const stateColors = {
     critical: 0xd94343
 };
 
+// Звукові сповіщення про зміну стану цифрового двійника.
+let audioContext = null;
+let audioEnabled = false;
+let previousOverallState = 'unknown';
+
+const soundButton = document.getElementById('toggle-sound');
+
+// Вмикання та вимикання звуку користувачем.
+soundButton.addEventListener('click', async () => {
+    if (!audioContext) {
+        audioContext = new (
+            window.AudioContext || window.webkitAudioContext
+        )();
+    }
+
+    if (!audioEnabled) {
+        await audioContext.resume();
+
+        audioEnabled = true;
+        soundButton.textContent = 'Вимкнути звук';
+        soundButton.classList.add('sound-enabled');
+
+        console.log('[AUDIO] Звукові сповіщення увімкнено.');
+    } else {
+        audioEnabled = false;
+        soundButton.textContent = 'Увімкнути звук';
+        soundButton.classList.remove('sound-enabled');
+
+        console.log('[AUDIO] Звукові сповіщення вимкнено.');
+    }
+});
+
+// Генерація одного звукового сигналу.
+function playTone(frequency, startTime, duration) {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(
+        frequency,
+        startTime
+    );
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(
+        0.15,
+        startTime + 0.02
+    );
+    gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        startTime + duration
+    );
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration);
+}
+
+// Звукове сповіщення відповідно до рівня небезпеки.
+function playAlertSound(state) {
+    if (!audioEnabled || !audioContext) return;
+
+    const now = audioContext.currentTime;
+
+    if (state === 'warning') {
+        // Один короткий сигнал попередження.
+        playTone(880, now, 0.18);
+    }
+
+    if (state === 'critical') {
+        // Два сигнали аварійного стану.
+        playTone(660, now, 0.20);
+        playTone(440, now + 0.25, 0.25);
+    }
+}
+
+// Визначення загального стану за станами компонентів.
+function checkStateTransition() {
+    const states = Object.values(elementStates);
+
+    let currentOverallState = 'normal';
+
+    if (states.includes('critical')) {
+        currentOverallState = 'critical';
+    } else if (states.includes('warning')) {
+        currentOverallState = 'warning';
+    } else if (states.every(state => state === 'unknown')) {
+        currentOverallState = 'unknown';
+    }
+
+    // Сповіщення лише при переході в новий стан.
+    if (
+        currentOverallState !== previousOverallState &&
+        (
+            currentOverallState === 'warning' ||
+            currentOverallState === 'critical'
+        )
+    ) {
+        playAlertSound(currentOverallState);
+
+        console.log(
+            '[AUDIO] Перехід у стан:',
+            currentOverallState
+        );
+    }
+
+    previousOverallState = currentOverallState;
+}
+
 // Порогові значення струму батареї.
 const CURRENT_WARNING_A = 30;
 const CURRENT_CRITICAL_A = 40;
@@ -323,10 +434,13 @@ function updateVisualStates(telemetry) {
     console.log('[VISUAL] Батарея:', elementStates.battery);
     console.log('[VISUAL] Двигун:', elementStates.motor);
     console.log('[VISUAL] Ходова частина:', elementStates.runningGear);
+    checkStateTransition();
 }
 
 // Остання отримана телеметрія для інформаційної панелі.
 let latestTelemetry = {};
+let latestState = null;
+let visualTestActive = false;
 
 // Створення панелі інформації про вибраний компонент.
 const componentPanel = document.createElement('div');
@@ -932,6 +1046,121 @@ function updateDashboard(state) {
         state.sync_reason ?? '—';
 }
 
+// Послідовна перевірка нормального, попереджувального
+// та аварійного станів із відтворенням звукових сигналів.
+document.getElementById('test-states').addEventListener('click', async () => {
+    if (!audioEnabled) {
+        alert('Спочатку натисніть «Увімкнути звук».');
+        return;
+    }
+
+    if (visualTestActive) return;
+
+    visualTestActive = true;
+
+    const testButton = document.getElementById('test-states');
+    testButton.disabled = true;
+
+    const originalTelemetry = latestTelemetry;
+    const originalState = latestState;
+
+    const testState = originalState
+        ? JSON.parse(JSON.stringify(originalState))
+        : {
+            telemetry: {},
+            updated_at: new Date().toISOString(),
+            sync_reason: 'Тестування станів'
+        };
+
+    const testTelemetry = testState.telemetry ?? {};
+
+    // Створюємо відсутні сигнали, якщо телеметрія ще не надійшла.
+    for (const id of Object.keys(signalInfo)) {
+        testTelemetry[id] ??= {
+            value: 0,
+            timestamp: Date.now()
+        };
+    }
+
+    // Відображення одного тестового набору значень.
+    function showTestStage(values) {
+        for (const [id, value] of Object.entries(values)) {
+            testTelemetry[id].value = value;
+            testTelemetry[id].timestamp = Date.now();
+        }
+
+        latestTelemetry = testTelemetry;
+
+        updateVisualStates(testTelemetry);
+
+        updateDashboard({
+            ...testState,
+            telemetry: testTelemetry,
+            updated_at: new Date().toISOString()
+        });
+
+        updateComponentPanel();
+    }
+
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    try {
+        testButton.textContent = 'Тестування...';
+
+        // 1. Нормальний стан — зелений.
+        showTestStage({
+            SIG_SOC_06: 80,
+            SIG_CUR_03: 10,
+            SIG_TMP_05: 45,
+            SIG_VEL_01: 20
+        });
+
+        await wait(1200);
+
+        // 2. Попереджувальний стан — жовтий + короткий сигнал.
+        showTestStage({
+            SIG_SOC_06: 50,
+            SIG_CUR_03: 35,
+            SIG_TMP_05: 75,
+            SIG_VEL_01: 47
+        });
+
+        await wait(1500);
+
+        // 3. Аварійний стан — червоний + два сигнали.
+        showTestStage({
+            SIG_SOC_06: 15,
+            SIG_CUR_03: 45,
+            SIG_TMP_05: 95,
+            SIG_VEL_01: 55
+        });
+
+        await wait(1800);
+
+    } finally {
+        // Повертаємо останню реальну телеметрію.
+        latestTelemetry = originalTelemetry;
+        latestState = originalState;
+
+        if (originalState) {
+            updateVisualStates(originalTelemetry);
+            updateDashboard(originalState);
+            updateComponentPanel();
+        } else {
+            showTestStage({
+                SIG_SOC_06: 80,
+                SIG_CUR_03: 10,
+                SIG_TMP_05: 45,
+                SIG_VEL_01: 20
+            });
+        }
+
+        visualTestActive = false;
+        testButton.disabled = false;
+        testButton.textContent = 'Тест станів';
+    }
+});
+
 // Відображення стану WebSocket-з'єднання.
 function setConnectionStatus(connected) {
     document.getElementById('connection-indicator')
@@ -1235,6 +1464,10 @@ telemetrySocket.addEventListener('open', () => {
 telemetrySocket.addEventListener('message', (event) => {
     try {
         const state = JSON.parse(event.data);
+
+        if (visualTestActive) return;
+        latestState = state;
+
         const telemetry = state.telemetry ?? {};
         latestTelemetry = telemetry;
         const speedSignal = telemetry.SIG_VEL_01;
