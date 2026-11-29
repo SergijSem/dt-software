@@ -7,15 +7,51 @@
 </head>
 <body>
     <div id="top-panel">
-        <span class="panel-title">Цифровий двійник електроскутера</span>
+        <span class="panel-title">
+            Цифровий двійник електроскутера
+        </span>
+
+        <div class="connection-status">
+            <span id="connection-indicator"></span>
+            <span id="connection-text">Немає з'єднання</span>
+        </div>
 
         <button id="reset-camera">
             Загальний огляд
         </button>
     </div>
 
-    <div id="scene-container"></div>
-    <div id="status">Завантаження 3D-моделі...</div>
+    <main id="workspace">
+        <section id="scene-container">
+            <div id="status">Завантаження 3D-моделі...</div>
+        </section>
+
+        <aside id="dashboard">
+            <h2>Моніторинг стану</h2>
+
+            <div class="dashboard-meta">
+                <div>
+                    <span class="meta-label">Оновлено</span>
+                    <strong id="updated-at">—</strong>
+                </div>
+
+                <div>
+                    <span class="meta-label">Причина синхронізації</span>
+                    <strong id="sync-reason">—</strong>
+                </div>
+            </div>
+
+            <h3>Телеметрія</h3>
+            <div id="telemetry-grid"></div>
+
+            <h3>Логічні компоненти</h3>
+            <div id="logical-grid"></div>
+
+            <div class="dashboard-footer">
+                <span>Актуальність даних визначається сервером</span>
+            </div>
+        </aside>
+    </main>
 
     <script type="module" src="/main.js"></script>
 </body>

@@ -19,6 +19,7 @@ from state_synchronizer import StateSynchronizer
 from database_manager import database_manager
 from performance_monitor import PerformanceMonitor
 from ditto_adapter import DittoAdapter
+from websocket_server import WebSocketServer
 
 
 # Параметри MQTT-брокера
@@ -80,14 +81,18 @@ state_synchronizer = StateSynchronizer(
     state_manager
 )
 
+websocket_server = None
 
 def interface_subscriber(state):
-    """Імітація підписника інтерфейсу."""
+    """Передавання стану цифрового двійника до вебінтерфейсу."""
 
     print(
         "[SUBSCRIBER: INTERFACE] "
-        "Отримано оновлення стану цифрового двійника."
+        "Передавання оновлення стану до 3D-сцени."
     )
+
+    if websocket_server is not None:
+        websocket_server.publish(state)
 
 
 def analytics_subscriber(state):
@@ -389,8 +394,18 @@ def main():
     print(f"Тривалість роботи: {args.duration:.1f} с", flush=True)
 
     ditto_adapter = None
+    websocket_started = False
 
     try:
+        # Запуск WebSocket-сервера для 3D-інтерфейсу.
+        global websocket_server
+        websocket_server = WebSocketServer(
+            host="localhost",
+            port=8765
+        )
+        websocket_server.start()
+        websocket_started = True
+
         # Підключення до InfluxDB.
         database_manager.connect()
 
@@ -504,6 +519,11 @@ def main():
             "receiver_results | received=%d",
             total_received
         )
+
+        # Завершення WebSocket-сервера.
+        if websocket_started:
+            websocket_server.stop()
+            websocket_server = None
 
         # Закриття з'єднання з InfluxDB.
         database_manager.close()

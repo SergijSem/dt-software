@@ -38,6 +38,28 @@ export async function loadStation(scene) {
     const detailed = detailedGLTF.scene;
     const simplified = simplifiedGLTF.scene;
 
+    // Індекс вузлів моделі за ідентифікатором extras.element.
+    const elements = new Map();
+
+    for (const model of [detailed, simplified]) {
+        model.traverse((object) => {
+            const element = object.userData.element;
+
+            if (element !== undefined) {
+                if (!elements.has(element)) {
+                    elements.set(element, []);
+                }
+
+                elements.get(element).push(object);
+            }
+        });
+    }
+
+    console.log(
+        'Знайдені вузли моделі:',
+        [...elements.keys()]
+    );
+
     prepareShadows(detailed);
     prepareShadows(simplified);
 
@@ -68,6 +90,7 @@ export async function loadStation(scene) {
     return {
         lod,
         size,
+        elements,
         maxSize: Math.max(size.x, size.y, size.z)
     };
 }

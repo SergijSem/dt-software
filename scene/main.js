@@ -1,3 +1,4 @@
+
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadStation } from './station.js';
@@ -39,7 +40,7 @@ scene.add(grid);
 // Камера
 const camera = new THREE.PerspectiveCamera(
     45,
-    window.innerWidth / window.innerHeight,
+    container.clientWidth / container.clientHeight,
     0.1,
     1000
 );
@@ -51,10 +52,13 @@ const renderer = new THREE.WebGLRenderer({
     antialias: true
 });
 
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(
+    container.clientWidth,
+    container.clientHeight
+);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -100,6 +104,572 @@ controls.enablePan = true;
 // Завантаження моделей і створення LOD
 let scooterLOD = null;
 
+// Індекс вузлів 3D-моделі.
+let scooterElements = new Map();
+
+// Дані логічних компонентів, для яких немає окремої геометрії.
+const logicalTelemetry = {};
+
+// Поточні стани компонентів цифрового двійника.
+const elementStates = {
+    battery: 'unknown',
+    motor: 'unknown',
+    runningGear: 'unknown'
+};
+
+// Кольори станів.
+const stateColors = {
+    normal: 0x269b58,
+    warning: 0xe5a000,
+    critical: 0xd94343
+};
+
+// Порогові значення струму батареї.
+const CURRENT_WARNING_A = 30;
+const CURRENT_CRITICAL_A = 40;
+
+// Анімація коліс
+const wheelClock = new THREE.Clock();
+let currentSpeedKmh = 0;
+
+// Збереження початкових матеріалів та їхніх кольорів.
+function prepareElementMaterials() {
+    for (const nodes of scooterElements.values()) {
+        for (const root of nodes) {
+            root.traverse((object) => {
+                if (!object.isMesh || object.userData.dtMaterialsPrepared) {
+                    return;
+                }
+
+                const originalMaterials = Array.isArray(object.material)
+                    ? object.material
+                    : [object.material];
+
+                object.userData.dtOriginalColors = originalMaterials.map(
+                    material => material.color?.clone() ?? null
+                );
+
+                object.userData.dtOriginalEmissive = originalMaterials.map(
+                    material => material.emissive?.clone() ?? null
+                );
+
+                object.userData.dtOriginalEmissiveIntensity = originalMaterials.map(
+                    material => material.emissiveIntensity ?? 0
+                );
+
+                object.material = Array.isArray(object.material)
+                    ? object.material.map(material => material.clone())
+                    : object.material.clone();
+
+                object.userData.dtMaterialsPrepared = true;
+            });
+        }
+    }
+}
+
+// Зміна кольору геометричного компонента.
+function setElementState(element, state) {
+    const nodes = scooterElements.get(element) ?? [];
+
+    elementStates[element] = state;
+
+    for (const root of nodes) {
+        root.traverse((object) => {
+            if (!object.isMesh || !object.userData.dtMaterialsPrepared) {
+                return;
+            }
+
+            const materials = Array.isArray(object.material)
+                ? object.material
+                : [object.material];
+
+            materials.forEach((material, index) => {
+                if (state === 'unknown') {
+                    const originalColor =
+                        object.userData.dtOriginalColors[index];
+
+                    const originalEmissive =
+                        object.userData.dtOriginalEmissive[index];
+
+                    if (originalColor && material.color) {
+                        material.color.copy(originalColor);
+                    }
+
+                    if (originalEmissive && material.emissive) {
+                        material.emissive.copy(originalEmissive);
+                    }
+
+                    material.emissiveIntensity =
+                        object.userData.dtOriginalEmissiveIntensity[index];
+
+                    return;
+                }
+
+                const color = stateColors[state];
+
+                if (color === undefined) return;
+
+                if (material.color) {
+                    material.color.setHex(color);
+                }
+
+                // Додаткове підсвічування для помітності стану.
+                if (material.emissive) {
+                    material.emissive.setHex(color);
+                    material.emissiveIntensity = 0.35;
+                }
+            });
+        });
+    }
+}
+
+// Визначення стану батареї за зарядом і струмом.
+function getBatteryState(chargeSample, currentSample) {
+    if (
+        !chargeSample || chargeSample.value == null ||
+        !currentSample || currentSample.value == null
+    ) {
+        return 'unknown';
+    }
+
+    const charge = Number(chargeSample.value);
+    const current = Math.abs(Number(currentSample.value));
+
+    if (
+        !Number.isFinite(charge) ||
+        !Number.isFinite(current)
+    ) {
+        return 'unknown';
+    }
+
+    // Критичний стан за зарядом або струмом.
+    if (
+        charge < 20 ||
+        current >= CURRENT_CRITICAL_A
+    ) {
+        return 'critical';
+    }
+
+    // Попередження за зарядом або струмом.
+    if (
+        charge < 60 ||
+        current >= CURRENT_WARNING_A
+    ) {
+        return 'warning';
+    }
+
+    return 'normal';
+}
+
+// Визначення стану двигуна за температурою.
+// Не використовуємо age_seconds або valid.
+function getMotorState(sample) {
+    if (!sample || sample.value == null) {
+        return 'unknown';
+    }
+
+    const value = Number(sample.value);
+
+    if (!Number.isFinite(value)) {
+        return 'unknown';
+    }
+
+    if (value > 90) return 'critical';
+    if (value >= 70) return 'warning';
+
+    return 'normal';
+}
+
+// Визначення стану ходової частини за швидкістю.
+function getRunningGearState(sample) {
+    if (!sample || sample.value == null) {
+        return 'unknown';
+    }
+
+    const value = Number(sample.value);
+
+    if (!Number.isFinite(value)) {
+        return 'unknown';
+    }
+
+    if (value > 50) return 'critical';
+    if (value >= 45) return 'warning';
+
+    return 'normal';
+}
+
+// Оновлення кольорів за отриманою телеметрією.
+function updateVisualStates(telemetry) {
+    const batteryCharge = telemetry.SIG_SOC_06;
+    const batteryCurrent = telemetry.SIG_CUR_03;
+    const motorSample = telemetry.SIG_TMP_05;
+    const speedSample = telemetry.SIG_VEL_01;
+
+    setElementState(
+        'battery',
+        getBatteryState(batteryCharge, batteryCurrent)
+    );
+
+    setElementState(
+        'motor',
+        getMotorState(motorSample)
+    );
+
+    setElementState(
+        'runningGear',
+        getRunningGearState(speedSample)
+    );
+
+    console.log('[VISUAL] Батарея:', elementStates.battery);
+    console.log('[VISUAL] Двигун:', elementStates.motor);
+    console.log('[VISUAL] Ходова частина:', elementStates.runningGear);
+}
+
+// Остання отримана телеметрія для інформаційної панелі.
+let latestTelemetry = {};
+
+// Створення панелі інформації про вибраний компонент.
+const componentPanel = document.createElement('div');
+
+componentPanel.id = 'component-panel';
+componentPanel.innerHTML = `
+    <button id="close-component-panel">×</button>
+    <h3 id="component-title">Компонент</h3>
+    <div id="component-state"></div>
+    <div id="component-values"></div>
+    <div id="component-reason"></div>
+`;
+
+container.appendChild(componentPanel);
+
+// Закриття панелі.
+document.getElementById('close-component-panel')
+    .addEventListener('click', () => {
+        componentPanel.classList.remove('visible');
+    });
+
+// Формування інформації про вибраний компонент.
+function updateComponentPanel() {
+    if (!selectedElement) return;
+
+    const element = selectedElement.userData.element;
+    const telemetry = latestTelemetry;
+
+    const title = document.getElementById('component-title');
+    const state = document.getElementById('component-state');
+    const values = document.getElementById('component-values');
+    const reason = document.getElementById('component-reason');
+
+    const definitions = {
+        battery: {
+            title: 'Батарея',
+            signals: [
+                ['Рівень заряду', 'SIG_SOC_06', '%'],
+                ['Струм', 'SIG_CUR_03', 'А'],
+                ['Напруга', 'SIG_VOL_04', 'В']
+            ],
+            state: elementStates.battery,
+            explanation: {
+                normal: 'Рівень заряду батареї в нормі.',
+                warning: 'Рівень заряду батареї знижений.',
+                critical: 'Критично низький рівень заряду батареї.',
+                unknown: 'Недостатньо даних для оцінювання батареї.'
+            }
+        },
+        motor: {
+            title: 'Двигун',
+            signals: [
+                ['Температура', 'SIG_TMP_05', '°C'],
+                ['Оберти', 'SIG_RPM_02', 'об/хв']
+            ],
+            state: elementStates.motor,
+            explanation: {
+                normal: 'Температура двигуна в нормі.',
+                warning: 'Підвищена температура двигуна.',
+                critical: 'Перегрів двигуна!',
+                unknown: 'Недостатньо даних для оцінювання двигуна.'
+            }
+        },
+        runningGear: {
+            title: 'Заднє колесо / ходова частина',
+            signals: [
+                ['Швидкість', 'SIG_VEL_01', 'км/год']
+            ],
+            state: elementStates.runningGear,
+            explanation: {
+                normal: 'Швидкість у допустимому діапазоні.',
+                warning: 'Швидкість наближається до граничного значення.',
+                critical: 'Перевищено граничну швидкість!',
+                unknown: 'Недостатньо даних для оцінювання ходової частини.'
+            }
+        }
+    };
+
+    const definition = definitions[element];
+
+    if (!definition) return;
+
+    title.textContent = definition.title;
+
+    const stateNames = {
+        normal: 'Норма',
+        warning: 'Попередження',
+        critical: 'Аварія',
+        unknown: 'Невідомо'
+    };
+
+    state.className = `component-state state-${definition.state}`;
+    state.textContent = `Стан: ${stateNames[definition.state]}`;
+
+    values.innerHTML = '';
+
+    for (const [name, signalId, unit] of definition.signals) {
+        const sample = telemetry[signalId];
+
+        const row = document.createElement('div');
+        row.className = 'component-value-row';
+
+        const label = document.createElement('span');
+        label.textContent = name;
+
+        const value = document.createElement('strong');
+
+        value.textContent =
+            sample && sample.value != null
+                ? `${sample.value} ${unit}`
+                : '—';
+
+        row.append(label, value);
+        values.appendChild(row);
+    }
+
+    reason.textContent = definition.explanation[definition.state];
+
+
+    // Формування пояснень стану батареї за зарядом і струмом.
+    if (element === 'battery') {
+        const chargeSample = telemetry.SIG_SOC_06;
+        const currentSample = telemetry.SIG_CUR_03;
+
+        const problems = [];
+
+        if (chargeSample && chargeSample.value != null) {
+            const charge = Number(chargeSample.value);
+
+            if (charge < 20) {
+                problems.push(`Критично низький заряд батареї: ${charge}%.`);
+            } else if (charge < 60) {
+                problems.push(`Знижений рівень заряду батареї: ${charge}%.`);
+            }
+        }
+
+        if (currentSample && currentSample.value != null) {
+            const current = Math.abs(Number(currentSample.value));
+
+            if (Number.isFinite(current)) {
+                if (current >= CURRENT_CRITICAL_A) {
+                    problems.push(`Критичний струм батареї: ${current} А.`);
+                } else if (current >= CURRENT_WARNING_A) {
+                    problems.push(`Підвищений струм батареї: ${current} А.`);
+                }
+            }
+        }
+
+        if (problems.length > 0) {
+            reason.textContent = problems.join(' ');
+        } else {
+            reason.textContent = 'Заряд і струм батареї в нормі.';
+        }
+    }
+    componentPanel.classList.add('visible');
+}
+
+// Відповідність сигналів телеметрії об'єктам і властивостям КП4.
+const telemetryBindings = {
+    SIG_VEL_01: {
+        component: 'org.pzks:running-gear-1',
+        element: 'runningGear',
+        property: 'speed'
+    },
+    SIG_RPM_02: {
+        component: 'org.pzks:motor-1',
+        element: 'motor',
+        property: 'rpm'
+    },
+    SIG_TMP_05: {
+        component: 'org.pzks:motor-1',
+        element: 'motor',
+        property: 'temperature'
+    },
+    SIG_CUR_03: {
+        component: 'org.pzks:battery-1',
+        element: 'battery',
+        property: 'current'
+    },
+    SIG_VOL_04: {
+        component: 'org.pzks:battery-1',
+        element: 'battery',
+        property: 'voltage'
+    },
+    SIG_SOC_06: {
+        component: 'org.pzks:battery-1',
+        element: 'battery',
+        property: 'stateOfCharge'
+    },
+    SIG_BRK_07: {
+        component: 'org.pzks:brakes-1',
+        property: 'active'
+    },
+    SIG_LCK_08: {
+        component: 'org.pzks:security-1',
+        property: 'locked'
+    }
+};
+
+// Опис сигналів для інформаційної панелі.
+const signalInfo = {
+    SIG_VEL_01: { name: 'Швидкість', unit: 'км/год' },
+    SIG_RPM_02: { name: 'Оберти двигуна', unit: 'об/хв' },
+    SIG_TMP_05: { name: 'Температура двигуна', unit: '°C' },
+    SIG_CUR_03: { name: 'Струм батареї', unit: 'А' },
+    SIG_VOL_04: { name: 'Напруга батареї', unit: 'В' },
+    SIG_SOC_06: { name: 'Заряд батареї', unit: '%' },
+    SIG_BRK_07: { name: 'Гальма', unit: '' },
+    SIG_LCK_08: { name: 'Блокування', unit: '' }
+};
+
+const telemetryGrid = document.getElementById('telemetry-grid');
+const logicalGrid = document.getElementById('logical-grid');
+
+const signalCards = {};
+
+// Створення карток сигналів.
+for (const [id, info] of Object.entries(signalInfo)) {
+    const card = document.createElement('div');
+
+    card.className = 'telemetry-card state-unknown';
+
+    card.innerHTML = `
+        <div class="telemetry-name"></div>
+        <div class="telemetry-value">—</div>
+        <div class="telemetry-unit"></div>
+        <div class="telemetry-info">
+            <span class="state-dot"></span>
+            <span class="state-label">Очікування даних</span>
+        </div>
+    `;
+
+    card.querySelector('.telemetry-name').textContent = info.name;
+    card.querySelector('.telemetry-unit').textContent = info.unit;
+
+    signalCards[id] = card;
+
+    if (id === 'SIG_BRK_07' || id === 'SIG_LCK_08') {
+        logicalGrid.appendChild(card);
+    } else {
+        telemetryGrid.appendChild(card);
+    }
+}
+
+// Форматування значень.
+function formatSignalValue(signalId, value) {
+    if (signalId === 'SIG_BRK_07') {
+        return value ? 'Активні' : 'Неактивні';
+    }
+
+    if (signalId === 'SIG_LCK_08') {
+        return value === true || value === 1 || value === 'true'
+            ? 'Заблоковано'
+            : 'Розблоковано';
+    }
+
+    if (value === null || value === undefined) {
+        return '—';
+    }
+
+    return value;
+}
+
+// Оновлення однієї картки за останнім отриманим значенням.
+function updateSignalCard(id, sample) {
+    const card = signalCards[id];
+
+    if (!card || !sample) return;
+
+    const value = card.querySelector('.telemetry-value');
+    const label = card.querySelector('.state-label');
+
+    value.textContent = formatSignalValue(id, sample.value);
+
+    card.classList.remove(
+        'state-normal',
+        'state-warning',
+        'state-critical',
+        'state-unknown'
+    );
+
+    const hasValue = sample.value !== null &&
+        sample.value !== undefined;
+
+    if (!hasValue) {
+        card.classList.add('state-unknown');
+        label.textContent = 'Очікування даних';
+        return;
+    }
+
+    card.classList.add('state-normal');
+    label.textContent = 'Дані отримано';
+
+    // Часова позначка доступна при наведенні на картку.
+    if (sample.timestamp) {
+        card.title = `Час вимірювання: ${
+            new Date(sample.timestamp).toLocaleString('uk-UA')
+        }`;
+    }
+}
+
+// Оновлення всієї панелі.
+function updateDashboard(state) {
+    const telemetry = state.telemetry ?? {};
+
+    // ТЕСТ
+    // if (telemetry.SIG_CUR_03) {
+    //     telemetry.SIG_CUR_03.value = 35;
+    // }
+
+    // if (telemetry.SIG_SOC_06) {
+    //     telemetry.SIG_SOC_06.value = 15;
+    // }
+
+
+    for (const id of Object.keys(signalInfo)) {
+        const sample = telemetry[id];
+
+        if (sample) {
+            updateSignalCard(id, sample);
+        } else {
+            console.warn(`[DASHBOARD] Відсутній сигнал ${id}`, telemetry);
+        }
+    }
+
+    document.getElementById('updated-at').textContent =
+        state.updated_at
+            ? new Date(state.updated_at).toLocaleString('uk-UA')
+            : '—';
+
+    document.getElementById('sync-reason').textContent =
+        state.sync_reason ?? '—';
+}
+
+// Відображення стану WebSocket-з'єднання.
+function setConnectionStatus(connected) {
+    document.getElementById('connection-indicator')
+        .classList.toggle('connected', connected);
+
+    document.getElementById('connection-text').textContent =
+        connected ? 'З’єднання встановлено' : 'Немає з’єднання';
+}
+
 // Вибір елементів 3D-моделі
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
@@ -114,6 +684,10 @@ let targetDestination = null;
 try {
     const model = await loadStation(scene);
     scooterLOD = model.lod;
+
+    scooterElements = model.elements;
+
+    prepareElementMaterials();
 
     const center = new THREE.Vector3(0, model.size.y / 2, 0);
     const distance = model.maxSize * 2;
@@ -142,7 +716,6 @@ try {
 const overviewPosition = camera.position.clone();
 const overviewTarget = controls.target.clone();
 
-
 // Елементи, які дозволено вибирати
 const focusableElements = new Set([
     'battery',
@@ -165,6 +738,8 @@ function findElement(object) {
 // Прибирання попереднього виділення
 function clearSelection() {
     selectedElement = null;
+
+    componentPanel.classList.remove('visible');
 
     if (selectionHelper) {
         scene.remove(selectionHelper);
@@ -217,6 +792,7 @@ function selectElement(event) {
     if (!element) return;
 
     selectedElement = element;
+    updateComponentPanel();
 
     // Прибираємо попереднє виділення
     if (selectionHelper) {
@@ -282,16 +858,73 @@ renderer.domElement.addEventListener('dblclick', (event) => {
 });
 
 // Зміна розміру вікна
-window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+const resizeObserver = new ResizeObserver(() => {
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+
+    if (width === 0 || height === 0) return;
+
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
 
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(width, height);
 });
+
+resizeObserver.observe(container);
+
+// Анімація переднього та заднього коліс
+function animateWheels(deltaTime) {
+    const speedMs = currentSpeedKmh / 3.6;
+    const wheelRadius = 0.16;
+    const angularSpeed = speedMs / wheelRadius;
+
+    const rearWheels = scooterElements.get('runningGear') ?? [];
+    const frontWheels = scooterElements.get('frontWheel') ?? [];
+
+    for (const wheel of [...rearWheels, ...frontWheels]) {
+        wheel.rotation.x -= angularSpeed * deltaTime;
+    }
+}
+
+// Пульсація червоного підсвічування аварійних компонентів.
+function animateCriticalPulse(timeSeconds) {
+    const pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 4);
+
+    for (const element of ['battery', 'motor', 'runningGear']) {
+        if (elementStates[element] !== 'critical') {
+            continue;
+        }
+
+        const nodes = scooterElements.get(element) ?? [];
+
+        for (const root of nodes) {
+            root.traverse((object) => {
+                if (!object.isMesh || !object.userData.dtMaterialsPrepared) {
+                    return;
+                }
+
+                const materials = Array.isArray(object.material)
+                    ? object.material
+                    : [object.material];
+
+                for (const material of materials) {
+                    if (material.emissive) {
+                        material.emissiveIntensity = 0.2 + pulse * 0.8;
+                    }
+                }
+            });
+        }
+    }
+}
 
 // Цикл рендерингу
 function animate() {
     requestAnimationFrame(animate);
+
+    const deltaTime = Math.min(wheelClock.getDelta(), 0.05);
+
+    animateWheels(deltaTime);
+    animateCriticalPulse(wheelClock.elapsedTime);
 
     // Плавне переміщення камери до вибраного елемента
     if (cameraDestination && targetDestination) {
@@ -319,5 +952,85 @@ function animate() {
 
     renderer.render(scene, camera);
 }
+
+// Підключення до WebSocket-сервера цифрового двійника
+const telemetrySocket = new WebSocket('ws://localhost:8765');
+
+telemetrySocket.addEventListener('open', () => {
+    setConnectionStatus(true);
+    console.log('[WEBSOCKET] З’єднання з сервером встановлено.');
+});
+
+telemetrySocket.addEventListener('message', (event) => {
+    try {
+        const state = JSON.parse(event.data);
+        const telemetry = state.telemetry ?? {};
+        latestTelemetry = telemetry;
+        const speedSignal = telemetry.SIG_VEL_01;
+
+        // Швидкість оновлюється за останнім отриманим значенням.
+        // Поле valid та age_seconds не використовуються.
+        if (speedSignal && speedSignal.value !== null &&
+            speedSignal.value !== undefined) {
+            const receivedSpeed = Number(speedSignal.value);
+
+            if (Number.isFinite(receivedSpeed)) {
+                currentSpeedKmh = Math.max(0, receivedSpeed);
+            }
+        }
+
+        // Оновлення інформаційної панелі.
+        updateDashboard(state);
+
+        let updatedNodes = 0;
+
+        for (const [signalId, binding] of Object.entries(telemetryBindings)) {
+            const sample = telemetry[signalId];
+
+            if (!sample) continue;
+
+            // Сигнали, прив'язані до геометричних вузлів моделі.
+            if (binding.element) {
+                const nodes = scooterElements.get(binding.element) ?? [];
+
+                for (const node of nodes) {
+                    node.userData.digitalTwinId = binding.component;
+
+                    node.userData.telemetry ??= {};
+                    node.userData.telemetry[binding.property] = sample;
+
+                    updatedNodes++;
+                }
+            } else {
+                // Логічні компоненти без окремої геометрії.
+                logicalTelemetry[binding.component] ??= {};
+                logicalTelemetry[binding.component][binding.property] = sample;
+            }
+        }
+
+        // Оновлення кольорів за останніми отриманими значеннями.
+        updateVisualStates(telemetry);
+
+        updateComponentPanel();
+
+        console.log('[VISUAL] Стани компонентів:', elementStates);
+        console.log('[TELEMETRY] Отримано стан:', state);
+        console.log('[BINDING] Оновлено вузлів моделі:', updatedNodes);
+        console.log('[BINDING] Логічні компоненти:', logicalTelemetry);
+
+    } catch (error) {
+        console.error('[WEBSOCKET] Помилка обробки повідомлення:', error);
+    }
+});
+
+telemetrySocket.addEventListener('close', () => {
+    setConnectionStatus(false);
+    console.warn('[WEBSOCKET] З’єднання із сервером закрито.');
+});
+
+telemetrySocket.addEventListener('error', (error) => {
+    setConnectionStatus(false);
+    console.error('[WEBSOCKET] Помилка з’єднання:', error);
+});
 
 animate();
