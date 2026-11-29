@@ -75,6 +75,7 @@ body {
 #workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-rows: minmax(0, 1fr) 340px;
     height: calc(100% - 60px);
     min-height: 0;
     overflow: hidden;
@@ -88,6 +89,51 @@ body {
     min-height: 0;
     overflow: hidden;
     background: #e8edf2;
+}
+
+#scene-container {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+#dashboard {
+    grid-column: 2;
+    grid-row: 1 / 3;
+}
+
+#performance-panel {
+    grid-column: 1;
+    grid-row: 2;
+
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+
+    margin: 8px 20px 12px;
+    padding: 10px 14px;
+
+    background: #ffffff;
+    border: 1px solid #d5dce4;
+    border-radius: 8px;
+}
+
+#performance-panel h2 {
+    margin-bottom: 8px;
+    font-size: 16px;
+}
+
+#performance-panel table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+    font-size: 12px;
+}
+
+#performance-panel th,
+#performance-panel td {
+    padding: 6px;
+    border: 1px solid #d5dce4;
+    text-align: center;
 }
 
 #scene-container canvas {
@@ -402,10 +448,13 @@ body {
     line-height: 1.4;
 }
 
-/* Кнопки керування звуком і тестуванням */
 
+/* Кнопки верхньої панелі */
+
+#reset-camera,
 #toggle-sound,
-#test-states {
+#test-states,
+#test-performance {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -424,6 +473,7 @@ body {
     font-size: 13px;
     font-weight: 600;
 
+    white-space: nowrap;
     cursor: pointer;
 
     box-shadow: 0 2px 5px rgba(30, 75, 115, 0.18);
@@ -434,41 +484,142 @@ body {
         transform 0.2s ease;
 }
 
+#reset-camera:hover,
 #toggle-sound:hover,
-#test-states:hover {
+#test-states:hover,
+#test-performance:hover {
     background: linear-gradient(135deg, #286ba8, #194d80);
     box-shadow: 0 4px 9px rgba(30, 75, 115, 0.25);
     transform: translateY(-1px);
 }
 
+#reset-camera:active,
 #toggle-sound:active,
-#test-states:active {
+#test-states:active,
+#test-performance:active {
     transform: translateY(0);
     box-shadow: 0 1px 3px rgba(30, 75, 115, 0.2);
 }
 
-/* Стан вимкненого звуку */
+/* Кнопка звуку */
+
 #toggle-sound {
     background: linear-gradient(135deg, #64748b, #475569);
     border-color: #475569;
 }
 
-/* Стан увімкненого звуку */
 #toggle-sound.sound-enabled {
     background: linear-gradient(135deg, #e05252, #bd3030);
     border-color: #bd3030;
 }
 
-/* Кнопка тестування */
+/* Кнопка тестування станів */
+
 #test-states {
     background: linear-gradient(135deg, #647f9e, #475f7b);
     border-color: #475f7b;
 }
 
-/* Недоступна під час тестування */
-#test-states:disabled {
+/* Кнопка тестування продуктивності */
+
+#test-performance {
+    background: linear-gradient(135deg, #269b58, #187642);
+    border-color: #187642;
+}
+
+#test-performance:hover {
+    background: linear-gradient(135deg, #21864e, #126137);
+}
+
+/* Недоступні кнопки під час тестування */
+
+#test-states:disabled,
+#test-performance:disabled {
     opacity: 0.6;
     cursor: wait;
     transform: none;
     box-shadow: none;
+}
+
+/* Панель результатів */
+
+#performance-panel {
+    margin: 20px;
+    padding: 16px;
+    background: #ffffff;
+    border: 1px solid #d5dce4;
+    border-radius: 8px;
+}
+
+#performance-panel h2 {
+    margin-bottom: 12px;
+    font-size: 18px;
+}
+
+#performance-panel table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+}
+
+#performance-panel th,
+#performance-panel td {
+    padding: 10px;
+    border: 1px solid #d5dce4;
+    text-align: center;
+}
+
+#performance-panel th {
+    background: #e8edf2;
+}
+
+/* Заголовок панелі результатів */
+
+.performance-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+#performance-panel .performance-header h2 {
+    margin: 0;
+    font-size: 16px;
+}
+
+/* Кнопка закриття результатів */
+
+#close-performance {
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    border: none;
+    border-radius: 6px;
+    background: #edf1f5;
+    color: #64748b;
+
+    font-size: 23px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+#close-performance:hover {
+    background: #fde8e8;
+    color: #dc3545;
+}
+
+/* Прихована панель */
+
+#performance-panel[hidden] {
+    display: none !important;
+}
+
+#workspace.performance-hidden {
+    grid-template-rows: minmax(0, 1fr) 0px;
 }

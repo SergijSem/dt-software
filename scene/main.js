@@ -239,9 +239,10 @@ function checkStateTransition() {
 const CURRENT_WARNING_A = 30;
 const CURRENT_CRITICAL_A = 40;
 
-// Анімація коліс
+// Анімація коліс і підрахунок кадрів.
 const wheelClock = new THREE.Clock();
 let currentSpeedKmh = 0;
+let renderedFrames = 0;
 
 // Збереження початкових матеріалів та їхніх кольорів.
 function prepareElementMaterials() {
@@ -410,7 +411,7 @@ function getRunningGearState(sample) {
 }
 
 // Оновлення кольорів за отриманою телеметрією.
-function updateVisualStates(telemetry) {
+function updateVisualStates(telemetry, writeLog = true) {
     const batteryCharge = telemetry.SIG_SOC_06;
     const batteryCurrent = telemetry.SIG_CUR_03;
     const motorSample = telemetry.SIG_TMP_05;
@@ -431,9 +432,12 @@ function updateVisualStates(telemetry) {
         getRunningGearState(speedSample)
     );
 
-    console.log('[VISUAL] Батарея:', elementStates.battery);
-    console.log('[VISUAL] Двигун:', elementStates.motor);
-    console.log('[VISUAL] Ходова частина:', elementStates.runningGear);
+    if (writeLog) {
+        console.log('[VISUAL] Батарея:', elementStates.battery);
+        console.log('[VISUAL] Двигун:', elementStates.motor);
+        console.log('[VISUAL] Ходова частина:', elementStates.runningGear);
+    }
+
     checkStateTransition();
 }
 
@@ -441,6 +445,7 @@ function updateVisualStates(telemetry) {
 let latestTelemetry = {};
 let latestState = null;
 let visualTestActive = false;
+let performanceTestActive = false;
 
 // Створення панелі інформації про вибраний компонент.
 const componentPanel = document.createElement('div');
@@ -1161,6 +1166,171 @@ document.getElementById('test-states').addEventListener('click', async () => {
     }
 });
 
+// Автоматичне тестування FPS за різної частоти оновлення телеметрії.
+document.getElementById('test-performance')
+    .addEventListener('click', async () => {
+
+        if (performanceTestActive || visualTestActive) return;
+
+        if (!latestState || !latestState.telemetry) {
+            alert('Спочатку дочекайтеся отримання телеметрії.');
+            return;
+        }
+
+        performanceTestActive = true;
+        visualTestActive = true;
+
+        const button = document.getElementById('test-performance');
+        const resultsContainer =
+            document.getElementById('performance-results');
+
+        button.disabled = true;
+        button.textContent = 'Тестування...';
+
+        const originalTelemetry = latestTelemetry;
+        const originalState = latestState;
+
+        const benchmarkState =
+            JSON.parse(JSON.stringify(originalState));
+
+        const benchmarkTelemetry = benchmarkState.telemetry;
+
+        // Частоти оновлення телеметрії для перевірки.
+        const testRates = [1, 5, 10, 20, 50];
+
+        // Тривалість кожного вимірювання.
+        const testDuration = 10000;
+
+        const results = [];
+
+        const wait = ms =>
+            new Promise(resolve => setTimeout(resolve, ms));
+
+        resultsContainer.textContent =
+            'Виконується тестування. Не перемикайте вкладку браузера.';
+
+        try {
+            for (const rate of testRates) {
+                const interval = 1000 / rate;
+
+                let updates = 0;
+
+                // Початковий стан лічильника кадрів.
+                const startFrames = renderedFrames;
+                const startTime = performance.now();
+
+                // Імітація надходження нових оновлень.
+                const updateTimer = setInterval(() => {
+                    benchmarkState.updated_at =
+                        new Date().toISOString();
+
+                    latestTelemetry = benchmarkTelemetry;
+
+                    updateVisualStates(
+                        benchmarkTelemetry,
+                        false
+                    );
+
+                    updateDashboard(benchmarkState);
+                    updateComponentPanel();
+
+                    updates++;
+                }, interval);
+
+                await wait(testDuration);
+
+                clearInterval(updateTimer);
+
+                const elapsed =
+                    (performance.now() - startTime) / 1000;
+
+                const frames =
+                    renderedFrames - startFrames;
+
+                const fps = frames / elapsed;
+
+                results.push({
+                    rate,
+                    updates,
+                    frames,
+                    fps
+                });
+
+                console.log(
+                    `[PERFORMANCE] ${rate} Hz | ` +
+                    `FPS: ${fps.toFixed(2)} | ` +
+                    `Оновлень: ${updates}`
+                );
+            }
+
+            // Формування таблиці результатів.
+            let table = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Телеметрія</th>
+                            <th>Оновлень</th>
+                            <th>Кадрів</th>
+                            <th>FPS</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+
+            for (const result of results) {
+                table += `
+                    <tr>
+                        <td>${result.rate} Гц</td>
+                        <td>${result.updates}</td>
+                        <td>${result.frames}</td>
+                        <td>${result.fps.toFixed(2)}</td>
+                    </tr>
+                `;
+            }
+
+            table += `
+                    </tbody>
+                </table>
+                <p>
+                    Тривалість кожного тесту:
+                    ${testDuration / 1000} секунд.
+                </p>
+            `;
+
+            resultsContainer.innerHTML = table;
+
+            console.log(
+                '[PERFORMANCE] Підсумкові результати:',
+                results
+            );
+
+        } catch (error) {
+            console.error(
+                '[PERFORMANCE] Помилка тестування:',
+                error
+            );
+
+            resultsContainer.textContent =
+                'Помилка під час вимірювання продуктивності.';
+
+        } finally {
+            // Повернення до реальної телеметрії.
+            latestTelemetry = originalTelemetry;
+            latestState = originalState;
+
+            updateVisualStates(originalTelemetry);
+            updateDashboard(originalState);
+            updateComponentPanel();
+
+            visualTestActive = false;
+            performanceTestActive = false;
+
+            button.disabled = false;
+            button.textContent = 'Тест продуктивності';
+        }
+    });
+
+
 // Відображення стану WebSocket-з'єднання.
 function setConnectionStatus(connected) {
     document.getElementById('connection-indicator')
@@ -1421,6 +1591,8 @@ function animateCriticalPulse(timeSeconds) {
 function animate() {
     requestAnimationFrame(animate);
 
+    renderedFrames++;
+
     const deltaTime = Math.min(wheelClock.getDelta(), 0.05);
 
     animateWheels(deltaTime);
@@ -1465,7 +1637,7 @@ telemetrySocket.addEventListener('message', (event) => {
     try {
         const state = JSON.parse(event.data);
 
-        if (visualTestActive) return;
+        if (visualTestActive || performanceTestActive) return;
         latestState = state;
 
         const telemetry = state.telemetry ?? {};
@@ -1535,3 +1707,22 @@ telemetrySocket.addEventListener('error', (error) => {
 });
 
 animate();
+
+// Керування панеллю результатів продуктивності
+
+const performancePanel = document.getElementById('performance-panel');
+const closePerformanceButton = document.getElementById('close-performance');
+const testPerformanceButton = document.getElementById('test-performance');
+const workspace = document.getElementById('workspace');
+
+// Закриття панелі
+closePerformanceButton?.addEventListener('click', () => {
+    performancePanel.hidden = true;
+    workspace.classList.add('performance-hidden');
+});
+
+// Повторне відкриття під час запуску тесту
+testPerformanceButton?.addEventListener('click', () => {
+    performancePanel.hidden = false;
+    workspace.classList.remove('performance-hidden');
+});

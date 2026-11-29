@@ -25,6 +25,9 @@
         <button id="test-states">
             Тест станів
         </button>
+        <button id="test-performance">
+            Тест продуктивності
+        </button>
     </div>
 
     <main id="workspace">
@@ -61,7 +64,18 @@
                 <div id="history-info">Завантаження історичних даних...</div>
             </section>
         </section>
+        <section id="performance-panel">
+            <div class="performance-header">
+                <h2>Результати тестування продуктивності</h2>
+                <button id="close-performance" title="Закрити результати">
+                    ×
+                </button>
+            </div>
 
+            <div id="performance-results">
+                Натисніть «Тест продуктивності», щоб розпочати вимірювання.
+            </div>
+        </section>
         <aside id="dashboard">
             <h2>Моніторинг стану</h2>
 
@@ -83,9 +97,8 @@
             <h3>Логічні компоненти</h3>
             <div id="logical-grid"></div>
                
-        </aside>
-    </main>
-
+        </aside>        
+    </main>       
     <script type="module" src="/main.js"></script>
 </body>
 </html>
