@@ -1,0 +1,3 @@
+model,precision,recall,f1_score,TN,FP,FN,TP
+Isolation Forest,0.073684,0.029915,0.042553,6794,176,454,14
+One-Class SVM,0.262646,0.576923,0.360963,6212,758,198,270
