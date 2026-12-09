@@ -1,20 +1,21 @@
+
 import * as THREE from 'three';
 import Chart from 'chart.js/auto';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadStation } from './station.js';
 import './styles.css';
 
-// Контейнер сцени
+// ============================================================
+// 3D-СЦЕНА
+// ============================================================
+
 const container = document.getElementById('scene-container');
 const status = document.getElementById('status');
 
-// Сцена
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xE8EDF2);
 
-// Підлога
 const floorGeometry = new THREE.PlaneGeometry(100, 100);
-
 const floorMaterial = new THREE.MeshStandardMaterial({
     color: 0xF5F6F8,
     roughness: 0.9,
@@ -27,17 +28,10 @@ floor.position.y = -0.02;
 floor.receiveShadow = true;
 scene.add(floor);
 
-// Координатна сітка
-const grid = new THREE.GridHelper(
-    100,
-    100,
-    0xAAB7C4,
-    0xD5DCE4
-);
+const grid = new THREE.GridHelper(100, 100, 0xAAB7C4, 0xD5DCE4);
 grid.position.y = 0;
 scene.add(grid);
 
-// Камера
 const camera = new THREE.PerspectiveCamera(
     45,
     container.clientWidth / container.clientHeight,
@@ -47,25 +41,16 @@ const camera = new THREE.PerspectiveCamera(
 
 camera.position.set(5, 4, 7);
 
-// Рендерер
-const renderer = new THREE.WebGLRenderer({
-    antialias: true
-});
-
-renderer.setSize(
-    container.clientWidth,
-    container.clientHeight
-);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(container.clientWidth, container.clientHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-
 container.appendChild(renderer.domElement);
 
-// Загальне освітлення
 const ambientLight = new THREE.HemisphereLight(
     0xffffff,
     0x505568,
@@ -73,11 +58,9 @@ const ambientLight = new THREE.HemisphereLight(
 );
 scene.add(ambientLight);
 
-// Основне спрямоване освітлення
 const directionalLight = new THREE.DirectionalLight(0xffffff, 3);
 directionalLight.position.set(5, 10, 7);
 directionalLight.castShadow = true;
-
 directionalLight.shadow.mapSize.set(2048, 2048);
 directionalLight.shadow.camera.near = 0.5;
 directionalLight.shadow.camera.far = 50;
@@ -85,53 +68,62 @@ directionalLight.shadow.camera.left = -15;
 directionalLight.shadow.camera.right = 15;
 directionalLight.shadow.camera.top = 15;
 directionalLight.shadow.camera.bottom = -15;
-
 scene.add(directionalLight);
 
-// Додаткове заповнювальне освітлення
 const fillLight = new THREE.DirectionalLight(0x9bbcff, 1);
 fillLight.position.set(-6, 4, -5);
 scene.add(fillLight);
 
-// Керування камерою
 const controls = new OrbitControls(camera, renderer.domElement);
-
 controls.enableDamping = true;
 controls.dampingFactor = 0.05;
 controls.enableZoom = true;
 controls.enablePan = true;
 
-// Завантаження моделей і створення LOD
-let scooterLOD = null;
+// ============================================================
+// СТАНИ ЦИФРОВОГО ДВІЙНИКА
+// ============================================================
 
-// Індекс вузлів 3D-моделі.
+let scooterLOD = null;
 let scooterElements = new Map();
 
-// Дані логічних компонентів, для яких немає окремої геометрії.
 const logicalTelemetry = {};
 
-// Поточні стани компонентів цифрового двійника.
 const elementStates = {
     battery: 'unknown',
     motor: 'unknown',
     runningGear: 'unknown'
 };
 
-// Кольори станів.
 const stateColors = {
     normal: 0x269b58,
     warning: 0xe5a000,
     critical: 0xd94343
 };
 
-// Звукові сповіщення про зміну стану цифрового двійника.
+const CURRENT_WARNING_A = 30;
+const CURRENT_CRITICAL_A = 40;
+
+let latestTelemetry = {};
+let latestState = null;
+let visualTestActive = false;
+let performanceTestActive = false;
+
+let currentSpeedKmh = 0;
+let renderedFrames = 0;
+
+const wheelClock = new THREE.Clock();
+
+// ============================================================
+// ЗВУКОВІ СПОВІЩЕННЯ
+// ============================================================
+
 let audioContext = null;
 let audioEnabled = false;
 let previousOverallState = 'unknown';
 
 const soundButton = document.getElementById('toggle-sound');
 
-// Вмикання та вимикання звуку користувачем.
 soundButton.addEventListener('click', async () => {
     if (!audioContext) {
         audioContext = new (
@@ -156,16 +148,12 @@ soundButton.addEventListener('click', async () => {
     }
 });
 
-// Генерація одного звукового сигналу.
 function playTone(frequency, startTime, duration) {
     const oscillator = audioContext.createOscillator();
     const gain = audioContext.createGain();
 
     oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(
-        frequency,
-        startTime
-    );
+    oscillator.frequency.setValueAtTime(frequency, startTime);
 
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.exponentialRampToValueAtTime(
@@ -184,25 +172,21 @@ function playTone(frequency, startTime, duration) {
     oscillator.stop(startTime + duration);
 }
 
-// Звукове сповіщення відповідно до рівня небезпеки.
 function playAlertSound(state) {
     if (!audioEnabled || !audioContext) return;
 
     const now = audioContext.currentTime;
 
     if (state === 'warning') {
-        // Один короткий сигнал попередження.
         playTone(880, now, 0.18);
     }
 
     if (state === 'critical') {
-        // Два сигнали аварійного стану.
         playTone(660, now, 0.20);
         playTone(440, now + 0.25, 0.25);
     }
 }
 
-// Визначення загального стану за станами компонентів.
 function checkStateTransition() {
     const states = Object.values(elementStates);
 
@@ -216,7 +200,6 @@ function checkStateTransition() {
         currentOverallState = 'unknown';
     }
 
-    // Сповіщення лише при переході в новий стан.
     if (
         currentOverallState !== previousOverallState &&
         (
@@ -225,26 +208,16 @@ function checkStateTransition() {
         )
     ) {
         playAlertSound(currentOverallState);
-
-        console.log(
-            '[AUDIO] Перехід у стан:',
-            currentOverallState
-        );
+        console.log('[AUDIO] Перехід у стан:', currentOverallState);
     }
 
     previousOverallState = currentOverallState;
 }
 
-// Порогові значення струму батареї.
-const CURRENT_WARNING_A = 30;
-const CURRENT_CRITICAL_A = 40;
+// ============================================================
+// МАТЕРІАЛИ ТА СТАНИ КОМПОНЕНТІВ
+// ============================================================
 
-// Анімація коліс і підрахунок кадрів.
-const wheelClock = new THREE.Clock();
-let currentSpeedKmh = 0;
-let renderedFrames = 0;
-
-// Збереження початкових матеріалів та їхніх кольорів.
 function prepareElementMaterials() {
     for (const nodes of scooterElements.values()) {
         for (const root of nodes) {
@@ -265,9 +238,10 @@ function prepareElementMaterials() {
                     material => material.emissive?.clone() ?? null
                 );
 
-                object.userData.dtOriginalEmissiveIntensity = originalMaterials.map(
-                    material => material.emissiveIntensity ?? 0
-                );
+                object.userData.dtOriginalEmissiveIntensity =
+                    originalMaterials.map(
+                        material => material.emissiveIntensity ?? 0
+                    );
 
                 object.material = Array.isArray(object.material)
                     ? object.material.map(material => material.clone())
@@ -279,10 +253,8 @@ function prepareElementMaterials() {
     }
 }
 
-// Зміна кольору геометричного компонента.
 function setElementState(element, state) {
     const nodes = scooterElements.get(element) ?? [];
-
     elementStates[element] = state;
 
     for (const root of nodes) {
@@ -318,14 +290,12 @@ function setElementState(element, state) {
                 }
 
                 const color = stateColors[state];
-
                 if (color === undefined) return;
 
                 if (material.color) {
                     material.color.setHex(color);
                 }
 
-                // Додаткове підсвічування для помітності стану.
                 if (material.emissive) {
                     material.emissive.setHex(color);
                     material.emissiveIntensity = 0.35;
@@ -335,7 +305,6 @@ function setElementState(element, state) {
     }
 }
 
-// Визначення стану батареї за зарядом і струмом.
 function getBatteryState(chargeSample, currentSample) {
     if (
         !chargeSample || chargeSample.value == null ||
@@ -347,44 +316,26 @@ function getBatteryState(chargeSample, currentSample) {
     const charge = Number(chargeSample.value);
     const current = Math.abs(Number(currentSample.value));
 
-    if (
-        !Number.isFinite(charge) ||
-        !Number.isFinite(current)
-    ) {
+    if (!Number.isFinite(charge) || !Number.isFinite(current)) {
         return 'unknown';
     }
 
-    // Критичний стан за зарядом або струмом.
-    if (
-        charge < 20 ||
-        current >= CURRENT_CRITICAL_A
-    ) {
+    if (charge < 20 || current >= CURRENT_CRITICAL_A) {
         return 'critical';
     }
 
-    // Попередження за зарядом або струмом.
-    if (
-        charge < 60 ||
-        current >= CURRENT_WARNING_A
-    ) {
+    if (charge < 60 || current >= CURRENT_WARNING_A) {
         return 'warning';
     }
 
     return 'normal';
 }
 
-// Визначення стану двигуна за температурою.
-// Не використовуємо age_seconds або valid.
 function getMotorState(sample) {
-    if (!sample || sample.value == null) {
-        return 'unknown';
-    }
+    if (!sample || sample.value == null) return 'unknown';
 
     const value = Number(sample.value);
-
-    if (!Number.isFinite(value)) {
-        return 'unknown';
-    }
+    if (!Number.isFinite(value)) return 'unknown';
 
     if (value > 90) return 'critical';
     if (value >= 70) return 'warning';
@@ -392,17 +343,11 @@ function getMotorState(sample) {
     return 'normal';
 }
 
-// Визначення стану ходової частини за швидкістю.
 function getRunningGearState(sample) {
-    if (!sample || sample.value == null) {
-        return 'unknown';
-    }
+    if (!sample || sample.value == null) return 'unknown';
 
     const value = Number(sample.value);
-
-    if (!Number.isFinite(value)) {
-        return 'unknown';
-    }
+    if (!Number.isFinite(value)) return 'unknown';
 
     if (value > 50) return 'critical';
     if (value >= 45) return 'warning';
@@ -410,46 +355,42 @@ function getRunningGearState(sample) {
     return 'normal';
 }
 
-// Оновлення кольорів за отриманою телеметрією.
 function updateVisualStates(telemetry, writeLog = true) {
-    const batteryCharge = telemetry.SIG_SOC_06;
-    const batteryCurrent = telemetry.SIG_CUR_03;
-    const motorSample = telemetry.SIG_TMP_05;
-    const speedSample = telemetry.SIG_VEL_01;
-
     setElementState(
         'battery',
-        getBatteryState(batteryCharge, batteryCurrent)
+        getBatteryState(
+            telemetry.SIG_SOC_06,
+            telemetry.SIG_CUR_03
+        )
     );
 
     setElementState(
         'motor',
-        getMotorState(motorSample)
+        getMotorState(telemetry.SIG_TMP_05)
     );
 
     setElementState(
         'runningGear',
-        getRunningGearState(speedSample)
+        getRunningGearState(telemetry.SIG_VEL_01)
     );
 
     if (writeLog) {
         console.log('[VISUAL] Батарея:', elementStates.battery);
         console.log('[VISUAL] Двигун:', elementStates.motor);
-        console.log('[VISUAL] Ходова частина:', elementStates.runningGear);
+        console.log(
+            '[VISUAL] Ходова частина:',
+            elementStates.runningGear
+        );
     }
 
     checkStateTransition();
 }
 
-// Остання отримана телеметрія для інформаційної панелі.
-let latestTelemetry = {};
-let latestState = null;
-let visualTestActive = false;
-let performanceTestActive = false;
+// ============================================================
+// ПАНЕЛЬ ВИБРАНОГО КОМПОНЕНТА
+// ============================================================
 
-// Створення панелі інформації про вибраний компонент.
 const componentPanel = document.createElement('div');
-
 componentPanel.id = 'component-panel';
 componentPanel.innerHTML = `
     <button id="close-component-panel">×</button>
@@ -461,13 +402,13 @@ componentPanel.innerHTML = `
 
 container.appendChild(componentPanel);
 
-// Закриття панелі.
 document.getElementById('close-component-panel')
     .addEventListener('click', () => {
         componentPanel.classList.remove('visible');
     });
 
-// Формування інформації про вибраний компонент.
+let selectedElement = null;
+
 function updateComponentPanel() {
     if (!selectedElement) return;
 
@@ -525,7 +466,6 @@ function updateComponentPanel() {
     };
 
     const definition = definitions[element];
-
     if (!definition) return;
 
     title.textContent = definition.title;
@@ -552,7 +492,6 @@ function updateComponentPanel() {
         label.textContent = name;
 
         const value = document.createElement('strong');
-
         value.textContent =
             sample && sample.value != null
                 ? `${sample.value} ${unit}`
@@ -564,21 +503,22 @@ function updateComponentPanel() {
 
     reason.textContent = definition.explanation[definition.state];
 
-
-    // Формування пояснень стану батареї за зарядом і струмом.
     if (element === 'battery') {
         const chargeSample = telemetry.SIG_SOC_06;
         const currentSample = telemetry.SIG_CUR_03;
-
         const problems = [];
 
         if (chargeSample && chargeSample.value != null) {
             const charge = Number(chargeSample.value);
 
             if (charge < 20) {
-                problems.push(`Критично низький заряд батареї: ${charge}%.`);
+                problems.push(
+                    `Критично низький заряд батареї: ${charge}%.`
+                );
             } else if (charge < 60) {
-                problems.push(`Знижений рівень заряду батареї: ${charge}%.`);
+                problems.push(
+                    `Знижений рівень заряду батареї: ${charge}%.`
+                );
             }
         }
 
@@ -594,16 +534,18 @@ function updateComponentPanel() {
             }
         }
 
-        if (problems.length > 0) {
-            reason.textContent = problems.join(' ');
-        } else {
-            reason.textContent = 'Заряд і струм батареї в нормі.';
-        }
+        reason.textContent = problems.length > 0
+            ? problems.join(' ')
+            : 'Заряд і струм батареї в нормі.';
     }
+
     componentPanel.classList.add('visible');
 }
 
-// Відповідність сигналів телеметрії об'єктам і властивостям КП4.
+// ============================================================
+// ПРИВ'ЯЗКА ТЕЛЕМЕТРІЇ
+// ============================================================
+
 const telemetryBindings = {
     SIG_VEL_01: {
         component: 'org.pzks:running-gear-1',
@@ -645,7 +587,6 @@ const telemetryBindings = {
     }
 };
 
-// Опис сигналів для інформаційної панелі.
 const signalInfo = {
     SIG_VEL_01: { name: 'Швидкість', unit: 'км/год' },
     SIG_RPM_02: { name: 'Оберти двигуна', unit: 'об/хв' },
@@ -660,7 +601,9 @@ const signalInfo = {
 const telemetryGrid = document.getElementById('telemetry-grid');
 const logicalGrid = document.getElementById('logical-grid');
 
-// Історичні графіки телеметрії з InfluxDB.
+// ============================================================
+// ГРАФІКИ: ІСТОРІЯ, ML-АНОМАЛІЇ ТА ПРОГНОЗ
+// ============================================================
 
 const historySignal = document.getElementById('history-signal');
 const historyRange = document.getElementById('history-range');
@@ -677,44 +620,55 @@ const historySignals = {
 };
 
 let historyChart = null;
-// Кольорові зони нормального, попереджувального
-// та критичного значень телеметрії.
+
+// Незмінні масиви історичних даних.
+// Прогнозні точки додаються окремо, щоб не накопичувати їх
+// після кожного повідомлення WebSocket.
+let historyBaseLabels = [];
+let historyBaseValues = [];
+let historyBaseTimes = [];
+
+let latestAnomaly = null;
+let latestForecast = null;
+let historyBaseCount = 0;
+let historyLoadedSignal = null;
+let historyLoadedRange = null;
 
 function getHistoryBands(signal, min, max) {
     const green = 'rgba(38, 155, 88, 0.09)';
     const yellow = 'rgba(217, 154, 24, 0.13)';
     const red = 'rgba(220, 53, 69, 0.12)';
 
+    const lower = Number.isFinite(min) ? min : 0;
+    const upper = Number.isFinite(max) ? max : 100;
+
     const bands = {
         SIG_VEL_01: [
-            { from: min, to: 45, color: green },
+            { from: lower, to: 45, color: green },
             { from: 45, to: 50, color: yellow },
-            { from: 50, to: max, color: red }
+            { from: 50, to: upper, color: red }
         ],
-
         SIG_TMP_05: [
-            { from: min, to: 70, color: green },
+            { from: lower, to: 70, color: green },
             { from: 70, to: 90, color: yellow },
-            { from: 90, to: max, color: red }
+            { from: 90, to: upper, color: red }
         ],
-
         SIG_SOC_06: [
-            { from: min, to: 20, color: red },
+            { from: lower, to: 20, color: red },
             { from: 20, to: 60, color: yellow },
-            { from: 60, to: max, color: green }
+            { from: 60, to: upper, color: green }
         ],
-
         SIG_CUR_03: [
-            { from: min, to: 30, color: green },
+            { from: lower, to: 30, color: green },
             { from: 30, to: 40, color: yellow },
-            { from: 40, to: max, color: red }
+            { from: 40, to: upper, color: red }
         ]
     };
 
     return bands[signal] ?? [];
 }
 
-// Плагін малювання кольорових зон на графіку.
+// Кольорові зони порогових значень.
 const thresholdBandsPlugin = {
     id: 'thresholdBands',
 
@@ -724,8 +678,6 @@ const thresholdBandsPlugin = {
         if (!chartArea || !scales.y) return;
 
         ctx.save();
-
-        // Обмежуємо малювання областю графіка.
         ctx.beginPath();
         ctx.rect(
             chartArea.left,
@@ -742,8 +694,11 @@ const thresholdBandsPlugin = {
             const top = Math.min(first, second);
             const bottom = Math.max(first, second);
 
-            ctx.fillStyle = band.color;
+            if (!Number.isFinite(top) || !Number.isFinite(bottom)) {
+                continue;
+            }
 
+            ctx.fillStyle = band.color;
             ctx.fillRect(
                 chartArea.left,
                 top,
@@ -756,17 +711,291 @@ const thresholdBandsPlugin = {
     }
 };
 
+function getHistoryDate(value) {
+    if (value === null || value === undefined) return null;
+
+    if (typeof value === 'number' || /^\d+(\.\d+)?$/.test(String(value))) {
+        let timestamp = Number(value);
+
+        // Unix timestamp у секундах перетворюємо на мілісекунди.
+        if (timestamp < 100000000000) {
+            timestamp *= 1000;
+        }
+
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatHistoryTime(value) {
+    const date = getHistoryDate(value);
+
+    return date
+        ? date.toLocaleTimeString('uk-UA')
+        : String(value ?? '');
+}
+
+function getSampleTimestamp(sample, fallback) {
+    if (sample?.timestamp !== undefined && sample.timestamp !== null) {
+        const date = getHistoryDate(sample.timestamp);
+        if (date) return date;
+    }
+
+    return fallback ?? new Date();
+}
+
+function getFiniteValue(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+}
+
+// Створення базового набору даних для вибраного сигналу.
+function createHistoryDatasets(signal, info) {
+    return [{
+        label: `${info.name} (${info.unit})`,
+        data: [...historyBaseValues],
+        borderColor: '#2867a5',
+        backgroundColor: 'rgba(40, 103, 165, 0.10)',
+        borderWidth: 2,
+        fill: false,
+        tension: 0.25,
+        spanGaps: false,
+        pointRadius: 0,
+        pointHitRadius: 8
+    }];
+}
+
+// Формуємо масиви однакової довжини для всіх наборів даних.
+function createForecastDatasets(state) {
+    const labels = [...historyBaseLabels];
+    const historicalValues = [...historyBaseValues];
+    const times = [...historyBaseTimes];
+
+    const anomalyValues = Array(labels.length).fill(null);
+    const forecastValues = Array(labels.length).fill(null);
+    const lowerValues = Array(labels.length).fill(null);
+    const upperValues = Array(labels.length).fill(null);
+
+    const signal = historySignal.value;
+    const info = historySignals[signal];
+
+    const forecast =
+        state?.temperature_forecast ?? latestForecast;
+
+    const anomaly =
+        state?.anomaly?.is_anomaly
+            ? state.anomaly
+            : latestAnomaly;
+
+    const telemetry = state?.telemetry ?? latestTelemetry;
+    const sample = telemetry[signal];
+
+    // Шукаємо історичну точку, найближчу до часу аномалії.
+    if (anomaly?.is_anomaly) {
+        const anomalyTime = getHistoryDate(anomaly.timestamp);
+
+        if (anomalyTime && times.length > 0) {
+            let nearestIndex = -1;
+            let nearestDifference = Infinity;
+
+            for (let i = 0; i < times.length; i++) {
+                if (times[i] === null) continue;
+
+                const difference = Math.abs(
+                    times[i] - anomalyTime.getTime()
+                );
+
+                if (difference < nearestDifference) {
+                    nearestDifference = difference;
+                    nearestIndex = i;
+                }
+            }
+
+            // Прив'язуємо аномалію до історичної точки,
+            // якщо вона розташована не далі ніж за 15 секунд.
+            if (nearestIndex >= 0 && nearestDifference <= 15000) {
+                anomalyValues[nearestIndex] =
+                    historicalValues[nearestIndex];
+            } else {
+                // Якщо аномалія новіша за історію,
+                // додаємо її окремою точкою за наявності
+                // актуального значення вибраного сигналу.
+                const sampleValue = getFiniteValue(sample?.value);
+                const sampleTime = getHistoryDate(sample?.timestamp);
+
+                const lastTime = times[times.length - 1];
+
+                if (
+                    sampleValue !== null &&
+                    sampleTime &&
+                    anomalyTime.getTime() >= lastTime &&
+                    Math.abs(
+                        sampleTime.getTime() - anomalyTime.getTime()
+                    ) <= 30000
+                ) {
+                    const anomalyLabel =
+                        anomalyTime.toLocaleTimeString('uk-UA');
+
+                    labels.push(anomalyLabel);
+                    historicalValues.push(sampleValue);
+                    times.push(anomalyTime.getTime());
+
+                    anomalyValues.push(sampleValue);
+                    forecastValues.push(null);
+                    lowerValues.push(null);
+                    upperValues.push(null);
+                }
+            }
+        }
+    }
+
+    const datasets = [
+        {
+            label: `${info?.name ?? signal} (історія)`,
+            data: historicalValues,
+            borderColor: '#2867a5',
+            backgroundColor: 'rgba(40, 103, 165, 0.10)',
+            borderWidth: 2,
+            fill: false,
+            tension: 0.25,
+            spanGaps: false,
+            pointRadius: 0,
+            pointHitRadius: 8
+        },
+        {
+            label: 'Виявлена аномалія',
+            data: anomalyValues,
+            showLine: false,
+            pointRadius: 8,
+            pointHoverRadius: 11,
+            pointStyle: 'triangle',
+            backgroundColor: '#e53935',
+            borderColor: '#b71c1c',
+            borderWidth: 2
+        }
+    ];
+
+    // Прогноз і довірчий інтервал стосуються температури.
+    if (signal === 'SIG_TMP_05') {
+        const currentTemperature = getFiniteValue(
+            forecast?.current_temperature ??
+            sample?.value
+        );
+
+        const predictedTemperature = getFiniteValue(
+            forecast?.predicted_temperature
+        );
+
+        const lower = getFiniteValue(forecast?.lower_90);
+        const upper = getFiniteValue(forecast?.upper_90);
+        const horizon = getFiniteValue(forecast?.horizon_seconds);
+
+        if (
+            currentTemperature !== null &&
+            predictedTemperature !== null &&
+            lower !== null &&
+            upper !== null &&
+            horizon !== null &&
+            horizon > 0
+        ) {
+            const currentDate =
+                getHistoryDate(forecast?.timestamp) ??
+                getSampleTimestamp(
+                    sample,
+                    getHistoryDate(state?.updated_at) ?? new Date()
+                );
+
+            const futureDate = new Date(
+                currentDate.getTime() + horizon * 1000
+            );
+
+            // Поточна точка прогнозу.
+            labels.push(currentDate.toLocaleTimeString('uk-UA'));
+            historicalValues.push(currentTemperature);
+            anomalyValues.push(null);
+            forecastValues.push(currentTemperature);
+            lowerValues.push(currentTemperature);
+            upperValues.push(currentTemperature);
+
+            // Прогнозована точка.
+            labels.push(
+                `${futureDate.toLocaleTimeString('uk-UA')} (+${horizon} с)`
+            );
+
+            historicalValues.push(null);
+            anomalyValues.push(null);
+            forecastValues.push(predictedTemperature);
+            lowerValues.push(lower);
+            upperValues.push(upper);
+        }
+
+        datasets.push(
+            {
+                label: 'ML-прогноз температури',
+                data: forecastValues,
+                borderColor: '#ef8c24',
+                backgroundColor: '#ef8c24',
+                borderWidth: 3,
+                borderDash: [7, 5],
+                pointRadius: 5,
+                spanGaps: false
+            },
+            {
+                label: 'Нижня межа 90%',
+                data: lowerValues,
+                borderColor: 'rgba(239, 140, 36, 0.45)',
+                borderWidth: 1,
+                pointRadius: 0,
+                fill: false
+            },
+            {
+                label: 'Довірчий інтервал 90%',
+                data: upperValues,
+                borderColor: 'rgba(239, 140, 36, 0.45)',
+                backgroundColor: 'rgba(239, 140, 36, 0.18)',
+                borderWidth: 1,
+                pointRadius: 0,
+                fill: '-1'
+            }
+        );
+    }
+
+    return { labels, datasets };
+}
+
+// Відображення поточного прогнозу на графіку температури.
+function updateHistoryForecast(state) {
+    if (
+        !historyChart ||
+        historyLoadedSignal !== historySignal.value
+    ) {
+        return;
+    }
+
+    const result = createForecastDatasets(state);
+
+    historyChart.data.labels = result.labels;
+    historyChart.data.datasets = result.datasets;
+
+    historyChart.update('none');
+}
+
 // Завантаження історичних даних із History API.
 async function loadHistoryChart() {
     const signal = historySignal.value;
     const period = historyRange.value;
     const info = historySignals[signal];
 
+    if (!info) return;
+
     historyInfo.textContent = 'Завантаження історичних даних...';
 
     try {
         const response = await fetch(
-            `http://localhost:8766/api/history?signal=${signal}&range=${period}`
+            `http://localhost:8766/api/history?signal=${encodeURIComponent(signal)}&range=${encodeURIComponent(period)}`
         );
 
         if (!response.ok) {
@@ -774,24 +1003,30 @@ async function loadHistoryChart() {
         }
 
         const result = await response.json();
+        const points = Array.isArray(result.points)
+            ? result.points
+            : [];
 
         const labels = [];
         const values = [];
-        const points = result.points;
+        const timestamps = [];
 
-        // Формування графіка з урахуванням пропусків телеметрії.
-        for (let i = 0; i < points.length; i++) {
-            const currentTime = new Date(points[i].time);
-            const currentValue = Number(points[i].value);
+        let previousTime = null;
+        let previousValue = null;
 
-            if (i > 0) {
-                const previousTime = new Date(points[i - 1].time);
-                const previousValue = Number(points[i - 1].value);
+        for (const point of points) {
+            const currentTime = getHistoryDate(point.time);
+            const currentValue = getFiniteValue(point.value);
 
+            if (!currentTime || currentValue === null) {
+                continue;
+            }
+
+            if (previousTime && previousValue !== null) {
                 const difference =
                     currentTime.getTime() - previousTime.getTime();
 
-                // Пропуски до 20 секунд заповнюємо інтерполяцією.
+                // Інтерполяція невеликих пропусків телеметрії.
                 if (difference > 2000 && difference <= 20000) {
                     const steps = Math.floor(difference / 1000);
 
@@ -811,47 +1046,85 @@ async function loadHistoryChart() {
                         );
 
                         values.push(interpolatedValue);
+                        timestamps.push(interpolatedTime.getTime());
                     }
                 }
 
-                // Пропуски понад 20 секунд залишаємо розривами.
+                // Великі пропуски відображаються розривом лінії.
                 if (difference > 20000) {
                     labels.push('');
                     values.push(null);
+                    timestamps.push(null);
                 }
             }
 
             labels.push(currentTime.toLocaleTimeString('uk-UA'));
             values.push(currentValue);
+            timestamps.push(currentTime.getTime());
+
+            previousTime = currentTime;
+            previousValue = currentValue;
         }
+
+        historyBaseLabels = labels;
+        historyBaseValues = values;
+        historyBaseTimes = timestamps;
+        historyBaseCount = points.length;
+        historyLoadedSignal = signal;
+        historyLoadedRange = period;
+
         if (historyChart) {
             historyChart.destroy();
+            historyChart = null;
         }
 
+        let datasets = createHistoryDatasets(signal, info);
+        let chartLabels = [...historyBaseLabels];
+
+        // Для температури одразу додаємо ML-шари,
+        // навіть якщо перше повідомлення прогнозу ще не надійшло.
+        if (signal === 'SIG_TMP_05') {
+            const result = createForecastDatasets(latestState);
+            chartLabels = result.labels;
+            datasets = result.datasets;
+        }
+
+        const finiteValues = [
+            ...historyBaseValues.filter(value => value !== null)
+        ];
+
+        const minValue = finiteValues.length
+            ? Math.min(...finiteValues)
+            : 0;
+
+        const maxValue = finiteValues.length
+            ? Math.max(...finiteValues)
+            : 100;
+
+        const padding = Math.max((maxValue - minValue) * 0.15, 2);
+
+        const bands = getHistoryBands(
+            signal,
+            minValue - padding,
+            maxValue + padding
+        );
+
         historyChart = new Chart(historyCanvas, {
-            plugins: [thresholdBandsPlugin],
             type: 'line',
+            plugins: [thresholdBandsPlugin],
 
             data: {
-                labels: labels,
-
-                datasets: [{
-                    label: `${info.name} (${info.unit})`,
-                    data: values,
-                    borderColor: '#2867a5',
-                    backgroundColor: 'rgba(40, 103, 165, 0.12)',
-                    borderWidth: 2,
-                    fill: false,
-                    tension: 0.25,
-                    spanGaps: false,
-                    pointRadius: 0,
-                    pointHitRadius: 8
-                }]
+                labels: chartLabels,
+                datasets
             },
 
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+
+                animation: {
+                    duration: 250
+                },
 
                 interaction: {
                     intersect: false,
@@ -861,23 +1134,49 @@ async function loadHistoryChart() {
                 plugins: {
                     legend: {
                         display: true,
-                        position: 'top'
+                        position: 'top',
+                        labels: {
+                            usePointStyle: true,
+                            boxWidth: 9,
+                            padding: 14
+                        }
+                    },
+
+                    tooltip: {
+                        callbacks: {
+                            label(context) {
+                                const value = context.parsed.y;
+
+                                if (value === null || value === undefined) {
+                                    return `${context.dataset.label}: —`;
+                                }
+
+                                return (
+                                    `${context.dataset.label}: ` +
+                                    `${Number(value).toFixed(2)} ${info.unit}`
+                                );
+                            }
+                        }
                     },
 
                     thresholdBands: {
-                        bands: getHistoryBands(
-                            signal,
-                            Math.min(...values.filter(v => v !== null)),
-                            Math.max(...values.filter(v => v !== null))
-                        )
+                        bands
                     }
                 },
 
                 scales: {
                     x: {
+                        title: {
+                            display: true,
+                            text: 'Час'
+                        },
                         ticks: {
-                            maxTicksLimit: 6,
-                            maxRotation: 0
+                            maxTicksLimit: 7,
+                            maxRotation: 0,
+                            autoSkip: true
+                        },
+                        grid: {
+                            display: false
                         }
                     },
 
@@ -885,6 +1184,9 @@ async function loadHistoryChart() {
                         title: {
                             display: true,
                             text: info.unit
+                        },
+                        ticks: {
+                            maxTicksLimit: 7
                         }
                     }
                 }
@@ -892,29 +1194,42 @@ async function loadHistoryChart() {
         });
 
         historyInfo.textContent =
-            `Сигнал: ${info.name}. Отримано точок: ${result.count}. Період: ${period}.`;
+            `Сигнал: ${info.name}. ` +
+            `Отримано точок: ${result.count ?? points.length}. ` +
+            `Період: ${period}.`;
+
+        // Якщо прогноз уже надійшов до завершення завантаження історії,
+        // відображаємо його після створення графіка.
+        if (signal === 'SIG_TMP_05' && latestState) {
+            updateHistoryForecast(latestState);
+        }
 
     } catch (error) {
         console.error('[HISTORY] Помилка завантаження:', error);
 
         historyInfo.textContent =
-            'Не вдалося завантажити історичні дані. Перевірте роботу History API.';
+            'Не вдалося завантажити історичні дані. ' +
+            'Перевірте роботу History API.';
+
+        historyBaseLabels = [];
+        historyBaseValues = [];
+        historyLoadedSignal = null;
     }
 }
 
-// Зміна сигналу або часового періоду.
 historySignal.addEventListener('change', loadHistoryChart);
 historyRange.addEventListener('change', loadHistoryChart);
 
-// Початкове завантаження графіка.
 loadHistoryChart();
+
+// ============================================================
+// КАРТКИ ПОТОЧНОЇ ТЕЛЕМЕТРІЇ
+// ============================================================
 
 const signalCards = {};
 
-// Створення карток сигналів.
 for (const [id, info] of Object.entries(signalInfo)) {
     const card = document.createElement('div');
-
     card.className = 'telemetry-card state-unknown';
 
     card.innerHTML = `
@@ -939,7 +1254,6 @@ for (const [id, info] of Object.entries(signalInfo)) {
     }
 }
 
-// Форматування значень.
 function formatSignalValue(signalId, value) {
     if (signalId === 'SIG_BRK_07') {
         return value ? 'Активні' : 'Неактивні';
@@ -958,10 +1272,8 @@ function formatSignalValue(signalId, value) {
     return value;
 }
 
-// Оновлення однієї картки за останнім отриманим значенням.
 function updateSignalCard(id, sample) {
     const card = signalCards[id];
-
     if (!card || !sample) return;
 
     const value = card.querySelector('.telemetry-value');
@@ -976,7 +1288,8 @@ function updateSignalCard(id, sample) {
         'state-unknown'
     );
 
-    const hasValue = sample.value !== null &&
+    const hasValue =
+        sample.value !== null &&
         sample.value !== undefined;
 
     if (!hasValue) {
@@ -1010,27 +1323,16 @@ function updateSignalCard(id, sample) {
         label.textContent = 'Дані отримано';
     }
 
-    // Часова позначка доступна при наведенні на картку.
     if (sample.timestamp) {
-        card.title = `Час вимірювання: ${
-            new Date(sample.timestamp).toLocaleString('uk-UA')
-        }`;
+        card.title =
+            `Час вимірювання: ${
+                new Date(sample.timestamp).toLocaleString('uk-UA')
+            }`;
     }
 }
 
-// Оновлення всієї панелі.
 function updateDashboard(state) {
     const telemetry = state.telemetry ?? {};
-
-    // ТЕСТ
-    // if (telemetry.SIG_CUR_03) {
-    //     telemetry.SIG_CUR_03.value = 35;
-    // }
-
-    // if (telemetry.SIG_SOC_06) {
-    //     telemetry.SIG_SOC_06.value = 15;
-    // }
-
 
     for (const id of Object.keys(signalInfo)) {
         const sample = telemetry[id];
@@ -1038,7 +1340,10 @@ function updateDashboard(state) {
         if (sample) {
             updateSignalCard(id, sample);
         } else {
-            console.warn(`[DASHBOARD] Відсутній сигнал ${id}`, telemetry);
+            console.warn(
+                `[DASHBOARD] Відсутній сигнал ${id}`,
+                telemetry
+            );
         }
     }
 
@@ -1051,125 +1356,125 @@ function updateDashboard(state) {
         state.sync_reason ?? '—';
 }
 
-// Послідовна перевірка нормального, попереджувального
-// та аварійного станів із відтворенням звукових сигналів.
-document.getElementById('test-states').addEventListener('click', async () => {
-    if (!audioEnabled) {
-        alert('Спочатку натисніть «Увімкнути звук».');
-        return;
-    }
+// ============================================================
+// ТЕСТУВАННЯ СТАНІВ
+// ============================================================
 
-    if (visualTestActive) return;
-
-    visualTestActive = true;
-
-    const testButton = document.getElementById('test-states');
-    testButton.disabled = true;
-
-    const originalTelemetry = latestTelemetry;
-    const originalState = latestState;
-
-    const testState = originalState
-        ? JSON.parse(JSON.stringify(originalState))
-        : {
-            telemetry: {},
-            updated_at: new Date().toISOString(),
-            sync_reason: 'Тестування станів'
-        };
-
-    const testTelemetry = testState.telemetry ?? {};
-
-    // Створюємо відсутні сигнали, якщо телеметрія ще не надійшла.
-    for (const id of Object.keys(signalInfo)) {
-        testTelemetry[id] ??= {
-            value: 0,
-            timestamp: Date.now()
-        };
-    }
-
-    // Відображення одного тестового набору значень.
-    function showTestStage(values) {
-        for (const [id, value] of Object.entries(values)) {
-            testTelemetry[id].value = value;
-            testTelemetry[id].timestamp = Date.now();
+document.getElementById('test-states')
+    .addEventListener('click', async () => {
+        if (!audioEnabled) {
+            alert('Спочатку натисніть «Увімкнути звук».');
+            return;
         }
 
-        latestTelemetry = testTelemetry;
+        if (visualTestActive) return;
 
-        updateVisualStates(testTelemetry);
+        visualTestActive = true;
 
-        updateDashboard({
-            ...testState,
-            telemetry: testTelemetry,
-            updated_at: new Date().toISOString()
-        });
+        const testButton = document.getElementById('test-states');
+        testButton.disabled = true;
 
-        updateComponentPanel();
-    }
+        const originalTelemetry = latestTelemetry;
+        const originalState = latestState;
 
-    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const testState = originalState
+            ? JSON.parse(JSON.stringify(originalState))
+            : {
+                telemetry: {},
+                updated_at: new Date().toISOString(),
+                sync_reason: 'Тестування станів'
+            };
 
-    try {
-        testButton.textContent = 'Тестування...';
+        const testTelemetry = testState.telemetry ?? {};
 
-        // 1. Нормальний стан — зелений.
-        showTestStage({
-            SIG_SOC_06: 80,
-            SIG_CUR_03: 10,
-            SIG_TMP_05: 45,
-            SIG_VEL_01: 20
-        });
+        for (const id of Object.keys(signalInfo)) {
+            testTelemetry[id] ??= {
+                value: 0,
+                timestamp: Date.now()
+            };
+        }
 
-        await wait(1200);
+        function showTestStage(values) {
+            for (const [id, value] of Object.entries(values)) {
+                testTelemetry[id].value = value;
+                testTelemetry[id].timestamp = Date.now();
+            }
 
-        // 2. Попереджувальний стан — жовтий + короткий сигнал.
-        showTestStage({
-            SIG_SOC_06: 50,
-            SIG_CUR_03: 35,
-            SIG_TMP_05: 75,
-            SIG_VEL_01: 47
-        });
+            latestTelemetry = testTelemetry;
 
-        await wait(1500);
+            updateVisualStates(testTelemetry);
 
-        // 3. Аварійний стан — червоний + два сигнали.
-        showTestStage({
-            SIG_SOC_06: 15,
-            SIG_CUR_03: 45,
-            SIG_TMP_05: 95,
-            SIG_VEL_01: 55
-        });
+            updateDashboard({
+                ...testState,
+                telemetry: testTelemetry,
+                updated_at: new Date().toISOString()
+            });
 
-        await wait(1800);
-
-    } finally {
-        // Повертаємо останню реальну телеметрію.
-        latestTelemetry = originalTelemetry;
-        latestState = originalState;
-
-        if (originalState) {
-            updateVisualStates(originalTelemetry);
-            updateDashboard(originalState);
             updateComponentPanel();
-        } else {
+        }
+
+        const wait = ms =>
+            new Promise(resolve => setTimeout(resolve, ms));
+
+        try {
+            testButton.textContent = 'Тестування...';
+
             showTestStage({
                 SIG_SOC_06: 80,
                 SIG_CUR_03: 10,
                 SIG_TMP_05: 45,
                 SIG_VEL_01: 20
             });
+
+            await wait(1200);
+
+            showTestStage({
+                SIG_SOC_06: 50,
+                SIG_CUR_03: 35,
+                SIG_TMP_05: 75,
+                SIG_VEL_01: 47
+            });
+
+            await wait(1500);
+
+            showTestStage({
+                SIG_SOC_06: 15,
+                SIG_CUR_03: 45,
+                SIG_TMP_05: 95,
+                SIG_VEL_01: 55
+            });
+
+            await wait(1800);
+
+        } finally {
+            latestTelemetry = originalTelemetry;
+            latestState = originalState;
+
+            if (originalState) {
+                updateVisualStates(originalTelemetry);
+                updateDashboard(originalState);
+                updateComponentPanel();
+            } else {
+                showTestStage({
+                    SIG_SOC_06: 80,
+                    SIG_CUR_03: 10,
+                    SIG_TMP_05: 45,
+                    SIG_VEL_01: 20
+                });
+            }
+
+            visualTestActive = false;
+            testButton.disabled = false;
+            testButton.textContent = 'Тест станів';
         }
+    });
 
-        visualTestActive = false;
-        testButton.disabled = false;
-        testButton.textContent = 'Тест станів';
-    }
-});
+// ============================================================
+// ТЕСТУВАННЯ ПРОДУКТИВНОСТІ
+// ============================================================
 
-// Автоматичне тестування FPS за різної частоти оновлення телеметрії.
 document.getElementById('test-performance')
     .addEventListener('click', async () => {
-
         if (performanceTestActive || visualTestActive) return;
 
         if (!latestState || !latestState.telemetry) {
@@ -1195,12 +1500,8 @@ document.getElementById('test-performance')
 
         const benchmarkTelemetry = benchmarkState.telemetry;
 
-        // Частоти оновлення телеметрії для перевірки.
         const testRates = [1, 5, 10, 20, 50];
-
-        // Тривалість кожного вимірювання.
         const testDuration = 10000;
-
         const results = [];
 
         const wait = ms =>
@@ -1212,25 +1513,18 @@ document.getElementById('test-performance')
         try {
             for (const rate of testRates) {
                 const interval = 1000 / rate;
-
                 let updates = 0;
 
-                // Початковий стан лічильника кадрів.
                 const startFrames = renderedFrames;
                 const startTime = performance.now();
 
-                // Імітація надходження нових оновлень.
                 const updateTimer = setInterval(() => {
                     benchmarkState.updated_at =
                         new Date().toISOString();
 
                     latestTelemetry = benchmarkTelemetry;
 
-                    updateVisualStates(
-                        benchmarkTelemetry,
-                        false
-                    );
-
+                    updateVisualStates(benchmarkTelemetry, false);
                     updateDashboard(benchmarkState);
                     updateComponentPanel();
 
@@ -1238,15 +1532,12 @@ document.getElementById('test-performance')
                 }, interval);
 
                 await wait(testDuration);
-
                 clearInterval(updateTimer);
 
                 const elapsed =
                     (performance.now() - startTime) / 1000;
 
-                const frames =
-                    renderedFrames - startFrames;
-
+                const frames = renderedFrames - startFrames;
                 const fps = frames / elapsed;
 
                 results.push({
@@ -1263,7 +1554,6 @@ document.getElementById('test-performance')
                 );
             }
 
-            // Формування таблиці результатів.
             let table = `
                 <table>
                     <thead>
@@ -1314,7 +1604,6 @@ document.getElementById('test-performance')
                 'Помилка під час вимірювання продуктивності.';
 
         } finally {
-            // Повернення до реальної телеметрії.
             latestTelemetry = originalTelemetry;
             latestState = originalState;
 
@@ -1330,31 +1619,35 @@ document.getElementById('test-performance')
         }
     });
 
+// ============================================================
+// СТАН WEBSOCKET-З'ЄДНАННЯ
+// ============================================================
 
-// Відображення стану WebSocket-з'єднання.
 function setConnectionStatus(connected) {
     document.getElementById('connection-indicator')
         .classList.toggle('connected', connected);
 
     document.getElementById('connection-text').textContent =
-        connected ? 'З’єднання встановлено' : 'Немає з’єднання';
+        connected
+            ? 'З’єднання встановлено'
+            : 'Немає з’єднання';
 }
 
-// Вибір елементів 3D-моделі
+// ============================================================
+// ВИБІР ЕЛЕМЕНТІВ 3D-МОДЕЛІ
+// ============================================================
+
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-let selectedElement = null;
 let selectionHelper = null;
-
-// Цільові положення камери для плавного переміщення
 let cameraDestination = null;
 let targetDestination = null;
 
 try {
     const model = await loadStation(scene);
-    scooterLOD = model.lod;
 
+    scooterLOD = model.lod;
     scooterElements = model.elements;
 
     prepareElementMaterials();
@@ -1377,16 +1670,15 @@ try {
     controls.update();
 
     status.textContent = 'Електроскутер завантажено';
+
 } catch (error) {
     console.error('Помилка завантаження моделі:', error);
     status.textContent = 'Помилка завантаження моделі';
 }
 
-// Початкове положення камери для повернення до огляду всього скутера
 const overviewPosition = camera.position.clone();
 const overviewTarget = controls.target.clone();
 
-// Елементи, які дозволено вибирати
 const focusableElements = new Set([
     'battery',
     'motor',
@@ -1405,10 +1697,8 @@ function findElement(object) {
         : null;
 }
 
-// Прибирання попереднього виділення
 function clearSelection() {
     selectedElement = null;
-
     componentPanel.classList.remove('visible');
 
     if (selectionHelper) {
@@ -1419,7 +1709,6 @@ function clearSelection() {
     }
 }
 
-// Повернення до загального огляду
 function resetCamera() {
     clearSelection();
 
@@ -1427,24 +1716,25 @@ function resetCamera() {
     targetDestination = overviewTarget.clone();
 }
 
-// Кнопка верхньої панелі
 document.getElementById('reset-camera')
     .addEventListener('click', resetCamera);
 
-// Вибір елемента моделі
 function selectElement(event) {
     if (!scooterLOD) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
 
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    pointer.x =
+        ((event.clientX - rect.left) / rect.width) * 2 - 1;
+
+    pointer.y =
+        -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
     raycaster.setFromCamera(pointer, camera);
 
-    const intersections = raycaster.intersectObject(scooterLOD, true);
+    const intersections =
+        raycaster.intersectObject(scooterLOD, true);
 
-    // Шукаємо перший доступний елемент, пропускаючи body
     let element = null;
 
     for (const intersection of intersections) {
@@ -1464,7 +1754,6 @@ function selectElement(event) {
     selectedElement = element;
     updateComponentPanel();
 
-    // Прибираємо попереднє виділення
     if (selectionHelper) {
         scene.remove(selectionHelper);
         selectionHelper.geometry.dispose();
@@ -1472,13 +1761,11 @@ function selectElement(event) {
         selectionHelper = null;
     }
 
-    // Виділяємо вибраний вузол рамкою
     const bounds = new THREE.Box3().setFromObject(selectedElement);
 
     selectionHelper = new THREE.Box3Helper(bounds, 0x1976d2);
     scene.add(selectionHelper);
 
-    // Центр і розмір компонента
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
 
     const direction = camera.position
@@ -1494,23 +1781,29 @@ function selectElement(event) {
         .clone()
         .add(direction.multiplyScalar(distance));
 
-    console.log('Вибраний елемент:', selectedElement.userData.element);
+    console.log(
+        'Вибраний елемент:',
+        selectedElement.userData.element
+    );
 }
 
 renderer.domElement.addEventListener('click', selectElement);
 
-// Подвійне натискання на порожнє місце повертає загальний огляд
 renderer.domElement.addEventListener('dblclick', (event) => {
     if (!scooterLOD) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
 
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    pointer.x =
+        ((event.clientX - rect.left) / rect.width) * 2 - 1;
+
+    pointer.y =
+        -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
     raycaster.setFromCamera(pointer, camera);
 
-    const intersections = raycaster.intersectObject(scooterLOD, true);
+    const intersections =
+        raycaster.intersectObject(scooterLOD, true);
 
     if (intersections.length > 0) return;
 
@@ -1527,7 +1820,10 @@ renderer.domElement.addEventListener('dblclick', (event) => {
     targetDestination = overviewTarget.clone();
 });
 
-// Зміна розміру вікна
+// ============================================================
+// ЗМІНА РОЗМІРУ ТА АНІМАЦІЯ
+// ============================================================
+
 const resizeObserver = new ResizeObserver(() => {
     const width = container.clientWidth;
     const height = container.clientHeight;
@@ -1542,7 +1838,6 @@ const resizeObserver = new ResizeObserver(() => {
 
 resizeObserver.observe(container);
 
-// Анімація переднього та заднього коліс
 function animateWheels(deltaTime) {
     const speedMs = currentSpeedKmh / 3.6;
     const wheelRadius = 0.16;
@@ -1556,20 +1851,20 @@ function animateWheels(deltaTime) {
     }
 }
 
-// Пульсація червоного підсвічування аварійних компонентів.
 function animateCriticalPulse(timeSeconds) {
     const pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 4);
 
     for (const element of ['battery', 'motor', 'runningGear']) {
-        if (elementStates[element] !== 'critical') {
-            continue;
-        }
+        if (elementStates[element] !== 'critical') continue;
 
         const nodes = scooterElements.get(element) ?? [];
 
         for (const root of nodes) {
             root.traverse((object) => {
-                if (!object.isMesh || !object.userData.dtMaterialsPrepared) {
+                if (
+                    !object.isMesh ||
+                    !object.userData.dtMaterialsPrepared
+                ) {
                     return;
                 }
 
@@ -1579,7 +1874,8 @@ function animateCriticalPulse(timeSeconds) {
 
                 for (const material of materials) {
                     if (material.emissive) {
-                        material.emissiveIntensity = 0.2 + pulse * 0.8;
+                        material.emissiveIntensity =
+                            0.2 + pulse * 0.8;
                     }
                 }
             });
@@ -1587,7 +1883,6 @@ function animateCriticalPulse(timeSeconds) {
     }
 }
 
-// Цикл рендерингу
 function animate() {
     requestAnimationFrame(animate);
 
@@ -1598,7 +1893,6 @@ function animate() {
     animateWheels(deltaTime);
     animateCriticalPulse(wheelClock.elapsedTime);
 
-    // Плавне переміщення камери до вибраного елемента
     if (cameraDestination && targetDestination) {
         camera.position.lerp(cameraDestination, 0.08);
         controls.target.lerp(targetDestination, 0.08);
@@ -1625,8 +1919,10 @@ function animate() {
     renderer.render(scene, camera);
 }
 
+// ============================================================
+// ПОВІДОМЛЕННЯ ПРО ML-АНОМАЛІЇ
+// ============================================================
 
-// Відображення аномалій, виявлених ML-моделлю.
 const anomalyBanner = document.createElement('div');
 
 anomalyBanner.id = 'ml-anomaly-alert';
@@ -1671,7 +1967,10 @@ function showMLAnomaly(anomaly) {
     console.warn('[ML ANOMALY]', anomaly);
 }
 
-// Підключення до WebSocket-сервера цифрового двійника
+// ============================================================
+// WEBSOCKET: ОТРИМАННЯ ТЕЛЕМЕТРІЇ ТА ML-РЕЗУЛЬТАТІВ
+// ============================================================
+
 const telemetrySocket = new WebSocket('ws://localhost:8765');
 
 telemetrySocket.addEventListener('open', () => {
@@ -1684,7 +1983,16 @@ telemetrySocket.addEventListener('message', (event) => {
         const state = JSON.parse(event.data);
 
         if (visualTestActive || performanceTestActive) return;
+
         latestState = state;
+
+        if (state.anomaly?.is_anomaly) {
+            latestAnomaly = state.anomaly;
+        }
+
+        if (state.temperature_forecast) {
+            latestForecast = state.temperature_forecast;
+        }
 
         const forecast = state.temperature_forecast;
 
@@ -1696,7 +2004,8 @@ telemetrySocket.addEventListener('message', (event) => {
                 upper_90: forecast.upper_90,
                 horizon_seconds: forecast.horizon_seconds,
                 threshold_c: forecast.threshold_c,
-                time_to_threshold_seconds: forecast.time_to_threshold_seconds
+                time_to_threshold_seconds:
+                    forecast.time_to_threshold_seconds
             });
         }
 
@@ -1706,12 +2015,18 @@ telemetrySocket.addEventListener('message', (event) => {
 
         const telemetry = state.telemetry ?? {};
         latestTelemetry = telemetry;
+
+        // Оновлення графіка історії, аномалій і прогнозу.
+        // Прогноз відображається лише для SIG_TMP_05.
+        updateHistoryForecast(state);
+
         const speedSignal = telemetry.SIG_VEL_01;
 
-        // Швидкість оновлюється за останнім отриманим значенням.
-        // Поле valid та age_seconds не використовуються.
-        if (speedSignal && speedSignal.value !== null &&
-            speedSignal.value !== undefined) {
+        if (
+            speedSignal &&
+            speedSignal.value !== null &&
+            speedSignal.value !== undefined
+        ) {
             const receivedSpeed = Number(speedSignal.value);
 
             if (Number.isFinite(receivedSpeed)) {
@@ -1721,31 +2036,31 @@ telemetrySocket.addEventListener('message', (event) => {
 
         let updatedNodes = 0;
 
-        for (const [signalId, binding] of Object.entries(telemetryBindings)) {
+        for (
+            const [signalId, binding]
+            of Object.entries(telemetryBindings)
+        ) {
             const sample = telemetry[signalId];
-
             if (!sample) continue;
 
-            // Сигнали, прив'язані до геометричних вузлів моделі.
             if (binding.element) {
-                const nodes = scooterElements.get(binding.element) ?? [];
+                const nodes =
+                    scooterElements.get(binding.element) ?? [];
 
                 for (const node of nodes) {
                     node.userData.digitalTwinId = binding.component;
-
                     node.userData.telemetry ??= {};
                     node.userData.telemetry[binding.property] = sample;
 
                     updatedNodes++;
                 }
             } else {
-                // Логічні компоненти без окремої геометрії.
                 logicalTelemetry[binding.component] ??= {};
-                logicalTelemetry[binding.component][binding.property] = sample;
+                logicalTelemetry[binding.component][binding.property] =
+                    sample;
             }
         }
 
-        // Оновлення кольорів за останніми отриманими значеннями.
         updateVisualStates(telemetry);
         updateDashboard(state);
         updateComponentPanel();
@@ -1756,7 +2071,10 @@ telemetrySocket.addEventListener('message', (event) => {
         console.log('[BINDING] Логічні компоненти:', logicalTelemetry);
 
     } catch (error) {
-        console.error('[WEBSOCKET] Помилка обробки повідомлення:', error);
+        console.error(
+            '[WEBSOCKET] Помилка обробки повідомлення:',
+            error
+        );
     }
 });
 
@@ -1772,20 +2090,26 @@ telemetrySocket.addEventListener('error', (error) => {
 
 animate();
 
-// Керування панеллю результатів продуктивності
+// ============================================================
+// КЕРУВАННЯ ПАНЕЛЛЮ РЕЗУЛЬТАТІВ ПРОДУКТИВНОСТІ
+// ============================================================
 
-const performancePanel = document.getElementById('performance-panel');
-const closePerformanceButton = document.getElementById('close-performance');
-const testPerformanceButton = document.getElementById('test-performance');
+const performancePanel =
+    document.getElementById('performance-panel');
+
+const closePerformanceButton =
+    document.getElementById('close-performance');
+
+const testPerformanceButton =
+    document.getElementById('test-performance');
+
 const workspace = document.getElementById('workspace');
 
-// Закриття панелі
 closePerformanceButton?.addEventListener('click', () => {
     performancePanel.hidden = true;
     workspace.classList.add('performance-hidden');
 });
 
-// Повторне відкриття під час запуску тесту
 testPerformanceButton?.addEventListener('click', () => {
     performancePanel.hidden = false;
     workspace.classList.remove('performance-hidden');

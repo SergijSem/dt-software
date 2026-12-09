@@ -19,6 +19,7 @@ ALLOWED_SIGNALS = {
 }
 
 ALLOWED_RANGES = {
+    "1m": "-1m",
     "5m": "-5m",
     "15m": "-15m",
     "1h": "-1h",
