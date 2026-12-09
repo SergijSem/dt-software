@@ -20,7 +20,7 @@ from database_manager import database_manager
 from performance_monitor import PerformanceMonitor
 from ditto_adapter import DittoAdapter
 from websocket_server import WebSocketServer
-
+from ml.anomaly_detector import AnomalyDetector
 
 # Параметри MQTT-брокера
 MQTT_HOST = "localhost"
@@ -67,6 +67,7 @@ data_validator = DataValidator()
 outlier_filter = OutlierFilter()
 missing_data_handler = MissingDataHandler()
 resampler = Resampler()
+anomaly_detector = AnomalyDetector()
 
 # Компонент вимірювання продуктивності
 performance_monitor = PerformanceMonitor()
@@ -235,7 +236,39 @@ def process_message(item):
         )
         return
 
-    # Етап 2. Виявлення аномальних вимірювань.
+    # Етап 2. Потокове виявлення аномалій за допомогою ML.
+    ml_result = anomaly_detector.update(
+        data,
+        timestamp
+    )
+
+    if ml_result is not None:
+        logging.info(
+            "ML prediction: timestamp=%s | anomaly=%s | score=%.6f",
+            ml_result["timestamp"],
+            ml_result["is_anomaly"],
+            ml_result["anomaly_score"]
+        )
+
+        if ml_result["is_anomaly"]:
+            print(
+                f"[ML-АНОМАЛІЯ] "
+                f"Час: {ml_result['timestamp']} | "
+                f"Оцінка: {ml_result['anomaly_score']:.6f}"
+            )
+
+            snapshot = missing_data_handler.get_snapshot(
+                datetime.now(timezone.utc)
+            )
+
+            state_manager.update_state({
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "sync_reason": "ml_anomaly",
+                "telemetry": snapshot,
+                "anomaly": ml_result
+            })
+
+    # Етап 3. Додаткова перевірка різких змін правилами.
     accepted, reason = outlier_filter.check(
         data,
         timestamp
@@ -437,7 +470,7 @@ def main():
         )
 
 
-        
+
         worker.start()
 
         client.connect(

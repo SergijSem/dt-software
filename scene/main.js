@@ -1625,6 +1625,52 @@ function animate() {
     renderer.render(scene, camera);
 }
 
+
+// Відображення аномалій, виявлених ML-моделлю.
+const anomalyBanner = document.createElement('div');
+
+anomalyBanner.id = 'ml-anomaly-alert';
+anomalyBanner.hidden = true;
+
+anomalyBanner.style.cssText = `
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10000;
+    padding: 14px 22px;
+    background: #8b2020;
+    color: white;
+    border: 1px solid #ff7777;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: bold;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+`;
+
+document.body.appendChild(anomalyBanner);
+
+let anomalyAlertTimeout = null;
+
+function showMLAnomaly(anomaly) {
+    if (!anomaly || !anomaly.is_anomaly) return;
+
+    anomalyBanner.textContent =
+        `ML: Виявлено аномалію! ` +
+        `Оцінка: ${Number(anomaly.anomaly_score).toFixed(4)} ` +
+        `| Модель: ${anomaly.detector}`;
+
+    anomalyBanner.hidden = false;
+
+    clearTimeout(anomalyAlertTimeout);
+
+    anomalyAlertTimeout = setTimeout(() => {
+        anomalyBanner.hidden = true;
+    }, 8000);
+
+    console.warn('[ML ANOMALY]', anomaly);
+}
+
 // Підключення до WebSocket-сервера цифрового двійника
 const telemetrySocket = new WebSocket('ws://localhost:8765');
 
@@ -1639,6 +1685,10 @@ telemetrySocket.addEventListener('message', (event) => {
 
         if (visualTestActive || performanceTestActive) return;
         latestState = state;
+
+        if (state.anomaly) {
+            showMLAnomaly(state.anomaly);
+        }
 
         const telemetry = state.telemetry ?? {};
         latestTelemetry = telemetry;

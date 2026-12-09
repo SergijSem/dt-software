@@ -33,7 +33,7 @@ class DittoAdapter:
         self.password = os.getenv("DITTO_PASSWORD", "ditto")
         self.timeout = float(os.getenv("DITTO_TIMEOUT", "5"))
 
-        self.tasks = queue.Queue(maxsize=1)
+        self.tasks = queue.Queue()
         self.queue_lock = threading.Lock()
         self.stopping = False
         self.worker = None
@@ -63,21 +63,8 @@ class DittoAdapter:
             if self.stopping:
                 return
 
-            try:
-                self.tasks.put_nowait(state)
-            except queue.Full:
-                try:
-                    self.tasks.get_nowait()
-                    self.tasks.task_done()
-                except queue.Empty:
-                    pass
-
-                try:
-                    self.tasks.put_nowait(state)
-                except queue.Full:
-                    logging.warning(
-                        "Не вдалося додати найновіший стан до черги."
-                    )
+            # Зберігаємо всі стани, зокрема події ML-аномалій.
+            self.tasks.put_nowait(state)
 
     def _update_properties(self, thing_id, properties):
         encoded_id = quote(thing_id, safe=":")
@@ -145,6 +132,17 @@ class DittoAdapter:
                 updates[thing_id] = {}
 
             updates[thing_id][property_name] = value
+
+        # Передавання події ML-аномалії до головного Thing цифрового двійника.
+        anomaly = state.get("anomaly")
+        if isinstance(anomaly, dict) and anomaly.get("is_anomaly"):
+            updates.setdefault("org.pzks:scooter-1", {})["mlAnomaly"] = {
+                "detector": anomaly.get("detector", "One-Class SVM"),
+                "isAnomaly": True,
+                "anomalyScore": anomaly.get("anomaly_score"),
+                "timestamp": anomaly.get("timestamp"),
+                "windowSeconds": anomaly.get("window_seconds", 10)
+            }
 
         if not updates:
             return
