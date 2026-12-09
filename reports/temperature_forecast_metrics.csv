@@ -1,0 +1,2 @@
+model,sensor,horizon_seconds,train_sessions,test_session,MAE,RMSE,interval_error_90,threshold_c
+Random Forest Regressor,SIG_TMP_05,10,2,3,5.260603735888297,8.975200979200517,20.70824354256851,90.0

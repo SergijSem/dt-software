@@ -21,6 +21,7 @@ from performance_monitor import PerformanceMonitor
 from ditto_adapter import DittoAdapter
 from websocket_server import WebSocketServer
 from ml.anomaly_detector import AnomalyDetector
+from ml.temperature_forecaster import TemperatureForecaster
 
 # Параметри MQTT-брокера
 MQTT_HOST = "localhost"
@@ -68,6 +69,7 @@ outlier_filter = OutlierFilter()
 missing_data_handler = MissingDataHandler()
 resampler = Resampler()
 anomaly_detector = AnomalyDetector()
+temperature_forecaster = TemperatureForecaster()
 
 # Компонент вимірювання продуктивності
 performance_monitor = PerformanceMonitor()
@@ -289,6 +291,41 @@ def process_message(item):
         data,
         timestamp
     )
+
+    # Етап 4. Прогноз температури двигуна на наступні 10 секунд.
+    forecast = temperature_forecaster.update(
+        data,
+        timestamp
+    )
+
+    if forecast is not None:
+        print(
+            f"[ML-ПРОГНОЗ] Температура зараз: "
+            f"{forecast['current_temperature']:.1f} °C | "
+            f"прогноз через 10 с: "
+            f"{forecast['predicted_temperature']:.1f} °C | "
+            f"90% інтервал: "
+            f"[{forecast['lower_90']:.1f}; "
+            f"{forecast['upper_90']:.1f}] °C"
+        )
+
+        if forecast["time_to_threshold_seconds"] is not None:
+            print(
+                f"[ML-ПОРОГ] Орієнтовний час до "
+                f"{forecast['threshold_c']:.0f} °C: "
+                f"{forecast['time_to_threshold_seconds']:.1f} с"
+            )
+
+        snapshot = missing_data_handler.get_snapshot(
+            datetime.now(timezone.utc)
+        )
+
+        state_manager.update_state({
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "sync_reason": "temperature_forecast",
+            "telemetry": snapshot,
+            "temperature_forecast": forecast
+        })
 
     # Збереження прийнятого вимірювання в InfluxDB.
     database_manager.write_telemetry(

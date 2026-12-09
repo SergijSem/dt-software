@@ -1686,6 +1686,20 @@ telemetrySocket.addEventListener('message', (event) => {
         if (visualTestActive || performanceTestActive) return;
         latestState = state;
 
+        const forecast = state.temperature_forecast;
+
+        if (forecast) {
+            console.info('[ML FORECAST]', {
+                current_temperature: forecast.current_temperature,
+                predicted_temperature: forecast.predicted_temperature,
+                lower_90: forecast.lower_90,
+                upper_90: forecast.upper_90,
+                horizon_seconds: forecast.horizon_seconds,
+                threshold_c: forecast.threshold_c,
+                time_to_threshold_seconds: forecast.time_to_threshold_seconds
+            });
+        }
+
         if (state.anomaly) {
             showMLAnomaly(state.anomaly);
         }
